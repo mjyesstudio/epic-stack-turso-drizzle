@@ -27,3 +27,5 @@ node_modules
 /app/components/ui/icons
 .react-router/
 
+drizzle/data.db-wal
+drizzle/data.db-shm

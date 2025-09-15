@@ -298,7 +298,7 @@ seed()
 		process.exit(1)
 	})
 	.finally(async () => {
-		// No explicit disconnect needed for better-sqlite3
+		// No explicit disconnect needed for Turso client
 	})
 
 // we're ok to import from the test directory in this file

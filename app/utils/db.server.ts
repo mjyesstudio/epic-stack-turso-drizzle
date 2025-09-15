@@ -1,8 +1,7 @@
 import { styleText } from 'node:util'
 import { remember } from '@epic-web/remember'
-import { resolve } from 'node:path'
-import Database, {type Database as BetterSqliteDatabase} from 'better-sqlite3'
-import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { createClient } from '@libsql/client'
+import { drizzle } from 'drizzle-orm/libsql'
 import * as schema from '#drizzle/schema'
 import dotenv from 'dotenv'
 
@@ -15,61 +14,27 @@ export const db = remember('db', () => {
 	// Feel free to change this log threshold to something that makes sense for you
 	const logThreshold = 20
 
-	// Resolve the database path relative to the project root
-	const dbPath = resolve(process.cwd(), process.env.DATABASE_URL)
-	const sqlite = new Database(dbPath)
+	// Check if we're using a Turso remote URL or local SQLite
+	const dbUrl = process.env.DATABASE_URL
+	const authToken = process.env.TURSO_AUTH_TOKEN
 
-	sqlite.pragma('journal_mode = WAL')
+	const client = createClient({
+		url: dbUrl,
+		authToken: authToken,
+	})
 
 	const loggingClient = {
-		...sqlite,
-		prepare: (source: string) => {
-			const statement = sqlite.prepare(source)
-
-			const loggingStatement = {
-				...statement,
-				get: (...params: any[]) => {
-					const start = performance.now()
-					const result = statement.get(...params)
-					const duration = performance.now() - start
-					if (duration >= logThreshold) {
-						logQuery(source, duration, params)
-					}
-					return result
-				},
-				all: (...params: any[]) => {
-					const start = performance.now()
-					const result = statement.all(...params)
-					const duration = performance.now() - start
-					if (duration >= logThreshold) {
-						logQuery(source, duration, params)
-					}
-					return result
-				},
-				run: (...params: any[]) => {
-					const start = performance.now()
-					const result = statement.run(...params)
-					const duration = performance.now() - start
-					if (duration >= logThreshold) {
-						logQuery(source, duration, params)
-					}
-					return result
-				},
-				// Add the raw method that better-sqlite3 expects
-				raw: (...params: any[]) => {
-					const start = performance.now()
-					const result = statement.raw(...params)
-					const duration = performance.now() - start
-					if (duration >= logThreshold) {
-						logQuery(source, duration, params)
-					}
-					return result
-				},
+		...client,
+		execute: async (query: string, params: any[] = []) => {
+			const start = performance.now()
+			const result = await client.execute(query, params)
+			const duration = performance.now() - start
+			if (duration >= logThreshold) {
+				logQuery(query, duration, params)
 			}
-
-			return loggingStatement
+			return result
 		},
-	}
+	} as typeof client
 
 	function logQuery(query: string, duration: number, params: any[]) {
 		const color =
@@ -93,5 +58,5 @@ export const db = remember('db', () => {
 	}
 
 	// Pass the wrapped client and schema to Drizzle
-	return drizzle({ schema, client: loggingClient as BetterSqliteDatabase})
+	return drizzle({ schema, client: loggingClient })
 })

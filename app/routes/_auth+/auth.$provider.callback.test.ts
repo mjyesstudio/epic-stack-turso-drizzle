@@ -1,3 +1,4 @@
+import { user as userSchema, verification } from '#drizzle/schema';
 import { invariant } from '@epic-web/invariant'
 import { faker } from '@faker-js/faker'
 import { SetCookie } from '@mjackson/headers'
@@ -6,7 +7,7 @@ import { afterEach, expect, test } from 'vitest'
 import { twoFAVerificationType } from '#app/routes/settings+/profile.two-factor.tsx'
 import { getSessionExpirationDate, sessionKey } from '#app/utils/auth.server.ts'
 import { GITHUB_PROVIDER_NAME } from '#app/utils/connections.tsx'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { authSessionStorage } from '#app/utils/session.server.ts'
 import { generateTOTP } from '#app/utils/totp.server.ts'
 import { createUser } from '#tests/db-utils.ts'
@@ -15,6 +16,8 @@ import { server } from '#tests/mocks/index.ts'
 import { consoleError } from '#tests/setup/setup-test-env.ts'
 import { BASE_URL, convertSetCookieToCookie } from '#tests/utils.ts'
 import { loader } from './auth.$provider.callback.ts'
+import { and, eq } from 'drizzle-orm'
+import { connection as connectionSchema, session as sessionSchema} from '#drizzle/schema'
 
 const ROUTE_PATH = '/auth/github/callback'
 const PARAMS = { provider: 'github' }
@@ -69,12 +72,9 @@ test('when a user is logged in, it creates the connection', async () => {
 			description: expect.stringContaining(githubUser.profile.login),
 		}),
 	)
-	const connection = await prisma.connection.findFirst({
-		select: { id: true },
-		where: {
-			userId: session.userId,
-			providerId: githubUser.profile.id.toString(),
-		},
+	const connection = await db.query.connection.findFirst({
+		columns: { id: true },
+		where: and(eq(connectionSchema.userId, session.userId), eq(connectionSchema.providerId, githubUser.profile.id.toString())),
 	})
 	expect(
 		connection,
@@ -85,13 +85,12 @@ test('when a user is logged in, it creates the connection', async () => {
 test(`when a user is logged in and has already connected, it doesn't do anything and just redirects the user back to the connections page`, async () => {
 	const session = await setupUser()
 	const githubUser = await insertGitHubUser()
-	await prisma.connection.create({
-		data: {
-			providerName: GITHUB_PROVIDER_NAME,
+	db.insert(connectionSchema).values({
+		providerName: GITHUB_PROVIDER_NAME,
 			userId: session.userId,
 			providerId: githubUser.profile.id.toString(),
-		},
-	})
+	}).returning().get()
+	
 	const request = await setupRequest({
 		sessionId: session.id,
 		code: githubUser.code,
@@ -122,12 +121,9 @@ test('when a user exists with the same email, create connection and make session
 		}),
 	)
 
-	const connection = await prisma.connection.findFirst({
-		select: { id: true },
-		where: {
-			userId: userId,
-			providerId: githubUser.profile.id.toString(),
-		},
+	const connection = await db.query.connection.findFirst({
+		columns: { id: true },
+		where: and(eq(connectionSchema.userId, userId), eq(connectionSchema.providerId, githubUser.profile.id.toString())),
 	})
 	expect(
 		connection,
@@ -139,17 +135,18 @@ test('when a user exists with the same email, create connection and make session
 
 test('gives an error if the account is already connected to another user', async () => {
 	const githubUser = await insertGitHubUser()
-	await prisma.user.create({
-		data: {
-			...createUser(),
-			connections: {
-				create: {
-					providerName: GITHUB_PROVIDER_NAME,
-					providerId: githubUser.profile.id.toString(),
-				},
-			},
-		},
-	})
+	const user = db.insert(userSchema).values({
+		...createUser(),
+	}).returning({
+		id: userSchema.id,
+		username: userSchema.username,
+	}).get()
+
+	const connection = db.insert(connectionSchema).values({
+		providerName: GITHUB_PROVIDER_NAME,
+		providerId: githubUser.profile.id.toString(),
+		userId: user.id,
+	}).returning().get()
 	const session = await setupUser()
 	const request = await setupRequest({
 		sessionId: session.id,
@@ -170,13 +167,12 @@ test('gives an error if the account is already connected to another user', async
 test('if a user is not logged in, but the connection exists, make a session', async () => {
 	const githubUser = await insertGitHubUser()
 	const { userId } = await setupUser()
-	await prisma.connection.create({
-		data: {
-			providerName: GITHUB_PROVIDER_NAME,
-			providerId: githubUser.profile.id.toString(),
-			userId,
-		},
+	await db.insert(connectionSchema).values({
+		providerName: GITHUB_PROVIDER_NAME,
+		providerId: githubUser.profile.id.toString(),
+		userId,
 	})
+	
 	const request = await setupRequest({ code: githubUser.code })
 	const response = await loader({ request, params: PARAMS, context: {} })
 	expect(response).toHaveRedirect('/')
@@ -186,21 +182,19 @@ test('if a user is not logged in, but the connection exists, make a session', as
 test('if a user is not logged in, but the connection exists and they have enabled 2FA, send them to verify their 2FA and do not make a session', async () => {
 	const githubUser = await insertGitHubUser()
 	const { userId } = await setupUser()
-	await prisma.connection.create({
-		data: {
-			providerName: GITHUB_PROVIDER_NAME,
-			providerId: githubUser.profile.id.toString(),
-			userId,
-		},
+	
+	await db.insert(connectionSchema).values({
+		providerName: GITHUB_PROVIDER_NAME,
+		providerId: githubUser.profile.id.toString(),
+		userId,
 	})
 	const { otp: _otp, ...config } = await generateTOTP()
-	await prisma.verification.create({
-		data: {
-			type: twoFAVerificationType,
-			target: userId,
-			...config,
-		},
-	})
+	
+	db.insert(verification).values({
+		type: twoFAVerificationType,
+		target: userId,
+		...config,
+	}).returning().get()
 	const request = await setupRequest({ code: githubUser.code })
 	const response = await loader({ request, params: PARAMS, context: {} })
 	const searchParams = new URLSearchParams({
@@ -246,20 +240,19 @@ async function setupRequest({
 }
 
 async function setupUser(userData = createUser()) {
-	const session = await prisma.session.create({
-		data: {
-			expirationDate: getSessionExpirationDate(),
-			user: {
-				create: {
-					...userData,
-				},
-			},
-		},
-		select: {
-			id: true,
-			userId: true,
-		},
-	})
+	const user = db.insert(userSchema).values({
+		...userData,
+	}).returning({
+		id: userSchema.id,
+		username: userSchema.username,
+	}).get()
+	const session = db.insert(sessionSchema).values({
+		expirationDate: getSessionExpirationDate(),
+		userId: user.id,
+	}).returning({
+		id: sessionSchema.id,
+		userId: sessionSchema.userId,
+	}).get()
 
 	return session
 }

@@ -30,7 +30,9 @@ import {
 import tailwindStyleSheetUrl from './styles/tailwind.css?url'
 import { getUserId, logout } from './utils/auth.server.ts'
 import { ClientHintCheck, getHints } from './utils/client-hints.tsx'
-import { prisma } from './utils/db.server.ts'
+import { db } from './utils/db.server.ts'
+import { eq } from 'drizzle-orm'
+import { user, userImage, role, permission, userRole, rolePermission } from '#drizzle/schema'
 import { getEnv } from './utils/env.server.ts'
 import { pipeHeaders } from './utils/headers.server.ts'
 import { honeypot } from './utils/honeypot.server.ts'
@@ -76,30 +78,39 @@ export async function loader({ request }: Route.LoaderArgs) {
 		desc: 'getUserId in root',
 	})
 
-	const user = userId
-		? await time(
-				() =>
-					prisma.user.findUnique({
-						select: {
+	const userData = userId ? await time(() => db.query.user.findFirst({
+		where: eq(user.id, userId),
+		columns: {
+			id: true,
+			name: true,
+			email: true,
+		},
+		with: {
+			roles: {
+				columns: {},
+				with: {
+					role: {
+						columns: {
 							id: true,
 							name: true,
-							username: true,
-							image: { select: { objectKey: true } },
-							roles: {
-								select: {
-									name: true,
-									permissions: {
-										select: { entity: true, action: true, access: true },
-									},
-								},
-							},
+							description: true,
 						},
-						where: { id: userId },
-					}),
-				{ timings, type: 'find user', desc: 'find user in root' },
-			)
-		: null
-	if (userId && !user) {
+						with: {
+							permissions: true
+						}
+					}
+				}
+			},
+			image: {
+				columns: {
+					objectKey: true,
+				},
+			},
+		}
+	}).then(queryResult => {
+		return queryResult ? queryResult : null;
+	}), { timings, type: 'find user 2', desc: 'find user 2 in root' }) : null
+	if (userId && !userData) {
 		console.info('something weird happened')
 		// something weird happened... The user is authenticated but we can't find
 		// them in the database. Maybe they were deleted? Let's log them out.
@@ -110,7 +121,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 	return data(
 		{
-			user,
+			user: userData,
 			requestInfo: {
 				hints: getHints(request),
 				origin: getDomainUrl(request),

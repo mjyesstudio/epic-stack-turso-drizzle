@@ -3,7 +3,9 @@ import {
 	verifyRegistrationResponse,
 } from '@simplewebauthn/server'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
+import { eq } from 'drizzle-orm'
+import { user as userSchema, passkey as passkeySchema } from '#drizzle/schema'
 import { getDomainUrl, getErrorMessage } from '#app/utils/misc.tsx'
 import { type Route } from './+types/registration.ts'
 import {
@@ -15,14 +17,15 @@ import {
 
 export async function loader({ request }: Route.LoaderArgs) {
 	const userId = await requireUserId(request)
-	const passkeys = await prisma.passkey.findMany({
-		where: { userId },
-		select: { id: true },
+	const passkeys = await db.query.passkey.findMany({
+		where: eq(passkeySchema.userId, userId),
+		columns: { id: true },
 	})
-	const user = await prisma.user.findUniqueOrThrow({
-		where: { id: userId },
-		select: { email: true, name: true, username: true },
+	const user = await db.query.user.findFirst({
+		where: eq(userSchema.id, userId),
+		columns: { email: true, name: true, username: true },
 	})
+	if (!user) throw new Error('User not found')
 
 	const config = getWebAuthnConfig(request)
 	const options = await generateRegistrationOptions({
@@ -96,9 +99,9 @@ export async function action({ request }: Route.ActionArgs) {
 		const { credential, credentialDeviceType, credentialBackedUp, aaguid } =
 			registrationInfo
 
-		const existingPasskey = await prisma.passkey.findUnique({
-			where: { id: credential.id },
-			select: { id: true },
+		const existingPasskey = await db.query.passkey.findFirst({
+			where: eq(passkeySchema.id, credential.id),
+			columns: { id: true },
 		})
 
 		if (existingPasskey) {
@@ -106,18 +109,16 @@ export async function action({ request }: Route.ActionArgs) {
 		}
 
 		// Create new passkey in database
-		await prisma.passkey.create({
-			data: {
-				id: credential.id,
-				aaguid,
-				publicKey: Buffer.from(credential.publicKey),
-				userId,
-				webauthnUserId,
-				counter: credential.counter,
-				deviceType: credentialDeviceType,
-				backedUp: credentialBackedUp,
-				transports: credential.transports?.join(','),
-			},
+		await db.insert(passkeySchema).values({
+			id: credential.id,
+			aaguid,
+			publicKey: Buffer.from(credential.publicKey),
+			userId,
+			webauthnUserId,
+			counter: BigInt(credential.counter),
+			deviceType: credentialDeviceType,
+			backedUp: credentialBackedUp,
+			transports: credential.transports?.join(','),
 		})
 
 		return Response.json({ status: 'success' } as const, {

@@ -1,3 +1,5 @@
+import { connection } from './../../../drizzle/schema/auth';
+import { and, eq } from 'drizzle-orm';
 import { redirect } from 'react-router'
 import {
 	authenticator,
@@ -5,7 +7,7 @@ import {
 	getUserId,
 } from '#app/utils/auth.server.ts'
 import { ProviderNameSchema, providerLabels } from '#app/utils/connections.tsx'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { ensurePrimary } from '#app/utils/litefs.server.ts'
 import { combineHeaders } from '#app/utils/misc.tsx'
 import {
@@ -25,6 +27,7 @@ import { type Route } from './+types/auth.$provider.callback.ts'
 import { handleNewSession } from './login.server.ts'
 import { onboardingEmailSessionKey } from './onboarding.tsx'
 import { prefilledProfileKey, providerIdKey } from './onboarding_.$provider.tsx'
+import { user as userSchema, session as sessionSchema } from '#drizzle/schema';
 
 const destroyRedirectTo = { 'set-cookie': destroyRedirectToHeader }
 
@@ -67,14 +70,9 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
 	const { data: profile } = authResult
 
-	const existingConnection = await prisma.connection.findUnique({
-		select: { userId: true },
-		where: {
-			providerName_providerId: {
-				providerName,
-				providerId: String(profile.id),
-			},
-		},
+	const existingConnection = await db.query.connection.findFirst({
+		columns: { userId: true},
+		where: and(eq(connection.providerName, providerName), eq(connection.providerId, String(profile.id))),
 	})
 
 	const userId = await getUserId(request)
@@ -103,13 +101,12 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
 	// If we're already logged in, then link the account
 	if (userId) {
-		await prisma.connection.create({
-			data: {
-				providerName,
-				providerId: String(profile.id),
-				userId,
-			},
+		db.insert(connection).values({
+			providerName,
+			providerId: String(profile.id),
+			userId,
 		})
+
 		return redirectWithToast(
 			'/settings/profile/connections',
 			{
@@ -128,17 +125,15 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
 	// if the email matches a user in the db, then link the account and
 	// make a new session
-	const user = await prisma.user.findUnique({
-		select: { id: true },
-		where: { email: profile.email.toLowerCase() },
+	const user = await db.query.user.findFirst({
+		columns: { id: true },
+		where: eq(userSchema.email, profile.email.toLowerCase()),
 	})
 	if (user) {
-		await prisma.connection.create({
-			data: {
-				providerName,
-				providerId: String(profile.id),
-				userId: user.id,
-			},
+		db.insert(connection).values({
+			providerName,
+			providerId: String(profile.id),
+			userId: user.id,
 		})
 		return makeSession(
 			{ request, userId: user.id },
@@ -186,13 +181,11 @@ async function makeSession(
 	responseInit?: ResponseInit,
 ) {
 	redirectTo ??= '/'
-	const session = await prisma.session.create({
-		select: { id: true, expirationDate: true, userId: true },
-		data: {
-			expirationDate: getSessionExpirationDate(),
-			userId,
-		},
-	})
+	const session =  db.insert(sessionSchema).values({
+		expirationDate: getSessionExpirationDate(),
+		userId,
+	}).returning({ id: sessionSchema.id, expirationDate: sessionSchema.expirationDate, userId: sessionSchema.userId }).get()
+
 	return handleNewSession(
 		{ request, session, redirectTo, remember: true },
 		{ headers: combineHeaders(responseInit?.headers, destroyRedirectTo) },

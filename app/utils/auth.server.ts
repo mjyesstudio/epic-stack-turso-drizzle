@@ -1,13 +1,26 @@
 import crypto from 'node:crypto'
-import { type Connection, type Password, type User } from '@prisma/client'
+import { invariant } from '@epic-web/invariant'
 import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
 import { redirect } from 'react-router'
 import { Authenticator } from 'remix-auth'
 import { safeRedirect } from 'remix-utils/safe-redirect'
+import {
+	type Connection,
+	connection as connectionSchema,
+	type Password,
+	password as passwordSchema,
+	role,
+	session as sessionSchema,
+	type User,
+	userImage,
+	userRole as userRoleSchema,
+	user as userSchema,
+} from '#drizzle/schema'
 import { providers } from './connections.server.ts'
-import { prisma } from './db.server.ts'
+import { db } from './db.server.ts'
 import { combineHeaders, downloadFile } from './misc.tsx'
-import { type ProviderUser } from './providers/provider.ts'
+import type { ProviderUser } from './providers/provider.ts'
 import { authSessionStorage } from './session.server.ts'
 import { uploadProfileImage } from './storage.server.ts'
 
@@ -32,9 +45,9 @@ export async function getUserId(request: Request) {
 	)
 	const sessionId = authSession.get(sessionKey)
 	if (!sessionId) return null
-	const session = await prisma.session.findUnique({
-		select: { userId: true },
-		where: { id: sessionId, expirationDate: { gt: new Date() } },
+	const session = await db.query.session.findFirst({
+		where: eq(sessionSchema.id, sessionId),
+		with: { user: true },
 	})
 	if (!session?.userId) {
 		throw redirect('/', {
@@ -82,34 +95,38 @@ export async function login({
 }) {
 	const user = await verifyUserPassword({ username }, password)
 	if (!user) return null
-	const session = await prisma.session.create({
-		select: { id: true, expirationDate: true, userId: true },
-		data: {
-			expirationDate: getSessionExpirationDate(),
-			userId: user.id,
-		},
-	})
+	const session = (
+		await db
+			.insert(sessionSchema)
+			.values({
+				expirationDate: getSessionExpirationDate(),
+				userId: user.id,
+			})
+			.returning({
+				id: sessionSchema.id,
+				expirationDate: sessionSchema.expirationDate,
+				userId: sessionSchema.userId,
+			})
+	)[0]
 	return session
 }
 
 export async function resetUserPassword({
-	username,
+	userId,
 	password,
 }: {
-	username: User['username']
+	userId: User['id']
 	password: string
 }) {
 	const hashedPassword = await getPasswordHash(password)
-	return prisma.user.update({
-		where: { username },
-		data: {
-			password: {
-				update: {
-					hash: hashedPassword,
-				},
-			},
-		},
-	})
+	return db
+		.update(passwordSchema)
+		.set({
+			hash: hashedPassword,
+		})
+		.where(eq(passwordSchema.userId, userId))
+		.returning()
+		.get()
 }
 
 export async function signup({
@@ -125,24 +142,49 @@ export async function signup({
 }) {
 	const hashedPassword = await getPasswordHash(password)
 
-	const session = await prisma.session.create({
-		data: {
-			expirationDate: getSessionExpirationDate(),
-			user: {
-				create: {
-					email: email.toLowerCase(),
-					username: username.toLowerCase(),
-					name,
-					roles: { connect: { name: 'user' } },
-					password: {
-						create: {
-							hash: hashedPassword,
-						},
-					},
-				},
-			},
-		},
-		select: { id: true, expirationDate: true },
+	const session = await db.transaction(async (tx) => {
+		const user = tx
+			.insert(userSchema)
+			.values({
+				email: email.toLowerCase(),
+				username: username.toLowerCase(),
+				name,
+			})
+			.returning()
+			.get()
+
+		const userRole = tx.select().from(role).where(eq(role.name, 'user')).get()
+		invariant(userRole, 'User role not found')
+
+		tx.insert(userRoleSchema)
+			.values({
+				userId: user.id,
+				roleId: userRole.id,
+			})
+			.returning()
+			.get()
+
+		tx.insert(passwordSchema)
+			.values({
+				hash: hashedPassword,
+				userId: user.id,
+			})
+			.returning()
+			.get()
+
+		const session = tx
+			.insert(sessionSchema)
+			.values({
+				expirationDate: getSessionExpirationDate(),
+				userId: user.id,
+			})
+			.returning({
+				id: sessionSchema.id,
+				expirationDate: sessionSchema.expirationDate,
+			})
+			.get()
+
+		return session
 	})
 
 	return session
@@ -163,41 +205,50 @@ export async function signupWithConnection({
 	providerName: Connection['providerName']
 	imageUrl?: string
 }) {
-	const user = await prisma.user.create({
-		data: {
-			email: email.toLowerCase(),
-			username: username.toLowerCase(),
-			name,
-			roles: { connect: { name: 'user' } },
-			connections: { create: { providerId, providerName } },
-		},
-		select: { id: true },
-	})
+	return await db.transaction(async (tx) => {
+		const user = tx
+			.insert(userSchema)
+			.values({
+				email: email.toLowerCase(),
+				username: username.toLowerCase(),
+				name,
+			})
+			.returning({
+				id: userSchema.id,
+			})
+			.get()
 
-	if (imageUrl) {
-		const imageFile = await downloadFile(imageUrl)
-		await prisma.user.update({
-			where: { id: user.id },
-			data: {
-				image: {
-					create: {
-						objectKey: await uploadProfileImage(user.id, imageFile),
-					},
-				},
-			},
-		})
-	}
+		const userRole = tx.select().from(role).where(eq(role.name, 'user')).get()
+		invariant(userRole, 'User role not found')
 
-	// Create and return the session
-	const session = await prisma.session.create({
-		data: {
-			expirationDate: getSessionExpirationDate(),
+		tx.insert(connectionSchema).values({
 			userId: user.id,
-		},
-		select: { id: true, expirationDate: true },
-	})
+			providerId,
+			providerName,
+		})
 
-	return session
+		if (imageUrl) {
+			const imageFile = await downloadFile(imageUrl)
+			await tx.insert(userImage).values({
+				objectKey: await uploadProfileImage(user.id, imageFile),
+				userId: user.id,
+			})
+		}
+
+		const session = tx
+			.insert(sessionSchema)
+			.values({
+				expirationDate: getSessionExpirationDate(),
+				userId: user.id,
+			})
+			.returning({
+				id: sessionSchema.id,
+				expirationDate: sessionSchema.expirationDate,
+			})
+			.get()
+
+		return session
+	})
 }
 
 export async function logout(
@@ -218,8 +269,10 @@ export async function logout(
 	// and it doesn't do any harm staying in the db anyway.
 	if (sessionId) {
 		// the .catch is important because that's what triggers the query.
-		// learn more about PrismaPromise: https://www.prisma.io/docs/orm/reference/prisma-client-reference#prismapromise-behavior
-		void prisma.session.deleteMany({ where: { id: sessionId } }).catch(() => {})
+		void db
+			.delete(sessionSchema)
+			.where(eq(sessionSchema.id, sessionId))
+			.catch(() => {})
 	}
 	throw redirect(safeRedirect(redirectTo), {
 		...responseInit,
@@ -239,9 +292,20 @@ export async function verifyUserPassword(
 	where: Pick<User, 'username'> | Pick<User, 'id'>,
 	password: Password['hash'],
 ) {
-	const userWithPassword = await prisma.user.findUnique({
-		where,
-		select: { id: true, password: { select: { hash: true } } },
+	const whereFilter =
+		'id' in where
+			? eq(userSchema.id, where.id)
+			: eq(userSchema.username, where.username.toLowerCase())
+	const userWithPassword = await db.query.user.findFirst({
+		where: whereFilter,
+		with: {
+			password: {
+				columns: { hash: true },
+			},
+		},
+		columns: {
+			id: true,
+		},
 	})
 
 	if (!userWithPassword || !userWithPassword.password) {

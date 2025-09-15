@@ -3,7 +3,9 @@ import {
 	verifyAuthenticationResponse,
 } from '@simplewebauthn/server'
 import { getSessionExpirationDate } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
+import { eq } from 'drizzle-orm'
+import { passkey as passkeySchema, session as sessionSchema } from '#drizzle/schema'
 import { handleNewSession } from '../login.server.ts'
 import { type Route } from './+types/authentication.ts'
 import {
@@ -42,9 +44,9 @@ export async function action({ request }: Route.ActionArgs) {
 		}
 		const { authResponse, remember, redirectTo } = result.data
 
-		const passkey = await prisma.passkey.findUnique({
-			where: { id: authResponse.id },
-			include: { user: true },
+		const passkey = await db.query.passkey.findFirst({
+			where: eq(passkeySchema.id, authResponse.id),
+			with: { user: true },
 		})
 		if (!passkey) {
 			throw new Error('Passkey not found')
@@ -69,18 +71,17 @@ export async function action({ request }: Route.ActionArgs) {
 		}
 
 		// Update the authenticator's counter in the DB to the newest count
-		await prisma.passkey.update({
-			where: { id: passkey.id },
-			data: { counter: BigInt(verification.authenticationInfo.newCounter) },
-		})
+		await db.update(passkeySchema)
+			.set({ counter: BigInt(verification.authenticationInfo.newCounter) })
+			.where(eq(passkeySchema.id, passkey.id))
 
-		const session = await prisma.session.create({
-			select: { id: true, expirationDate: true, userId: true },
-			data: {
+		const session = db.insert(sessionSchema)
+			.values({
 				expirationDate: getSessionExpirationDate(),
 				userId: passkey.userId,
-			},
-		})
+			})
+			.returning({ id: sessionSchema.id, expirationDate: sessionSchema.expirationDate, userId: sessionSchema.userId })
+			.get()
 
 		const response = await handleNewSession(
 			{

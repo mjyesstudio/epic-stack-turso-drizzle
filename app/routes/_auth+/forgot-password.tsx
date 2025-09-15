@@ -8,7 +8,9 @@ import { z } from 'zod'
 import { GeneralErrorBoundary } from '#app/components/error-boundary.tsx'
 import { ErrorList, Field } from '#app/components/forms.tsx'
 import { StatusButton } from '#app/components/ui/status-button.tsx'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
+import { eq, or } from 'drizzle-orm'
+import { user as userSchema } from '#drizzle/schema'
 import { sendEmail } from '#app/utils/email.server.ts'
 import { checkHoneypot } from '#app/utils/honeypot.server.ts'
 import { EmailSchema, UsernameSchema } from '#app/utils/user-validation.ts'
@@ -28,14 +30,12 @@ export async function action({ request }: Route.ActionArgs) {
 	await checkHoneypot(formData)
 	const submission = await parseWithZod(formData, {
 		schema: ForgotPasswordSchema.superRefine(async (data, ctx) => {
-			const user = await prisma.user.findFirst({
-				where: {
-					OR: [
-						{ email: data.usernameOrEmail },
-						{ username: data.usernameOrEmail },
-					],
-				},
-				select: { id: true },
+			const user = await db.query.user.findFirst({
+				where: or(
+					eq(userSchema.email, data.usernameOrEmail),
+					eq(userSchema.username, data.usernameOrEmail)
+				),
+				columns: { id: true },
 			})
 			if (!user) {
 				ctx.addIssue({
@@ -56,10 +56,16 @@ export async function action({ request }: Route.ActionArgs) {
 	}
 	const { usernameOrEmail } = submission.value
 
-	const user = await prisma.user.findFirstOrThrow({
-		where: { OR: [{ email: usernameOrEmail }, { username: usernameOrEmail }] },
-		select: { email: true, username: true },
+	const user = await db.query.user.findFirst({
+		where: or(
+			eq(userSchema.email, usernameOrEmail),
+			eq(userSchema.username, usernameOrEmail)
+		),
+		columns: { email: true, username: true },
 	})
+	if (!user) {
+		throw new Error('User not found')
+	}
 
 	const { verifyUrl, redirectTo, otp } = await prepareVerification({
 		period: 10 * 60,

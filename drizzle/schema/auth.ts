@@ -55,7 +55,8 @@ export const passkey = sqliteTable('Passkey', {
 			onUpdate: 'cascade',
 		}),
 	webauthnUserId: text('webauthnUserId').notNull(),
-	counter: integer('counter').notNull(),
+	// counter: integer('counter').notNull(),
+	counter: blob({ mode: 'bigint' }).notNull(),
 	deviceType: text('deviceType').notNull(), // 'singleDevice' or 'multiDevice'
 	backedUp: integer('backedUp', { mode: 'boolean' }).notNull().default(false),
 	transports: text('transports'), // Stored as comma-separated values

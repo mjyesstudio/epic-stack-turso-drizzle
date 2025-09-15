@@ -13,7 +13,9 @@ import {
 	sessionKey,
 	signup,
 } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
+import { eq } from 'drizzle-orm'
+import { user as userSchema } from '#drizzle/schema'
 import { checkHoneypot } from '#app/utils/honeypot.server.ts'
 import { useIsPending } from '#app/utils/misc.tsx'
 import { authSessionStorage } from '#app/utils/session.server.ts'
@@ -65,9 +67,9 @@ export async function action({ request }: Route.ActionArgs) {
 	const submission = await parseWithZod(formData, {
 		schema: (intent) =>
 			SignupFormSchema.superRefine(async (data, ctx) => {
-				const existingUser = await prisma.user.findUnique({
-					where: { username: data.username },
-					select: { id: true },
+				const existingUser = await db.query.user.findFirst({
+					where: eq(userSchema.username, data.username),
+					columns: { id: true },
 				})
 				if (existingUser) {
 					ctx.addIssue({

@@ -13,7 +13,9 @@ import {
 	ProviderConnectionForm,
 	providerNames,
 } from '#app/utils/connections.tsx'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
+import { eq } from 'drizzle-orm'
+import { user as userSchema } from '#drizzle/schema'
 import { sendEmail } from '#app/utils/email.server.ts'
 import { checkHoneypot } from '#app/utils/honeypot.server.ts'
 import { useIsPending } from '#app/utils/misc.tsx'
@@ -41,9 +43,9 @@ export async function action({ request }: Route.ActionArgs) {
 
 	const submission = await parseWithZod(formData, {
 		schema: SignupSchema.superRefine(async (data, ctx) => {
-			const existingUser = await prisma.user.findUnique({
-				where: { email: data.email },
-				select: { id: true },
+			const existingUser = await db.query.user.findFirst({
+				where: eq(userSchema.email, data.email),
+				columns: { id: true },
 			})
 			if (existingUser) {
 				ctx.addIssue({

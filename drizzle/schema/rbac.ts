@@ -1,6 +1,6 @@
 import { createId } from '@paralleldrive/cuid2'
 import { relations } from 'drizzle-orm'
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { integer, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
 import { user } from './user'
 
 export const permission = sqliteTable('Permission', {
@@ -13,7 +13,9 @@ export const permission = sqliteTable('Permission', {
 	description: text('description').default(''),
 	createdAt: integer('created_at', { mode: 'timestamp' }).default(new Date()),
 	updatedAt: integer('updated_at', { mode: 'timestamp' }).default(new Date()),
-})
+}, (table) => [
+	unique('permission_action_entity_access_index').on(table.action, table.entity, table.access),
+])
 
 export const role = sqliteTable('Role', {
 	id: text('id')

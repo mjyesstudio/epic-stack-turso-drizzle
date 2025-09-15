@@ -6,8 +6,8 @@ node_modules
 .env
 .cache
 
-/prisma/data.db
-/prisma/data.db-journal
+/drizzle/data.db
+/drizzle/data.db-journal
 /tests/prisma
 
 /test-results/
@@ -26,3 +26,4 @@ node_modules
 # generated files
 /app/components/ui/icons
 .react-router/
+

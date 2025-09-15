@@ -1,9 +1,12 @@
 import { styleText } from 'node:util'
 import { remember } from '@epic-web/remember'
 import { resolve } from 'node:path'
-import Database from 'better-sqlite3'
+import Database, {type Database as BetterSqliteDatabase} from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import * as schema from '#drizzle/schema'
+import dotenv from 'dotenv'
+
+dotenv.config()
 
 export const db = remember('db', () => {
 	// NOTE: if you change anything in this function you'll need to restart
@@ -80,5 +83,5 @@ export const db = remember('db', () => {
 	}
 
 	// Pass the wrapped client and schema to Drizzle
-	return drizzle({ schema, client: sqlite })
+	return drizzle({ schema, client: loggingClient as BetterSqliteDatabase})
 })

@@ -10,6 +10,10 @@ import {
 import { insertGitHubUser } from '#tests/mocks/github.ts'
 import * as schema from './schema'
 
+import dotenv from 'dotenv'
+
+dotenv.config()
+
 async function seed() {
 	console.log('🌱 Seeding...')
 	console.time(`🌱 Database has been seeded`)
@@ -53,7 +57,6 @@ async function seed() {
 			await db.insert(schema.userImage).values({
 				userId: user.id,
 				objectKey: userImage.objectKey,
-				altText: userImage.altText || null,
 			})
 		}
 

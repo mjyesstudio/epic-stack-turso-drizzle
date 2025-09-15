@@ -1,6 +1,6 @@
 import { createId } from '@paralleldrive/cuid2'
 import { relations } from 'drizzle-orm'
-import { blob, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { blob, index, integer, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
 import { user } from './user'
 
 export const password = sqliteTable('Password', {
@@ -24,7 +24,10 @@ export const session = sqliteTable('Session', {
 			onDelete: 'cascade',
 			onUpdate: 'cascade',
 		}),
-})
+}, (table) => [
+	index('session_userId_index').on(table.userId),
+]
+)
 
 export const connection = sqliteTable('Connection', {
 	id: text('id')
@@ -40,7 +43,10 @@ export const connection = sqliteTable('Connection', {
 			onDelete: 'cascade',
 			onUpdate: 'cascade',
 		}),
-})
+}, (table) => [
+	unique().on(table.providerId, table.providerName),
+]
+)
 
 export const passkey = sqliteTable('Passkey', {
 	id: text('id').primaryKey(),
@@ -60,7 +66,10 @@ export const passkey = sqliteTable('Passkey', {
 	deviceType: text('deviceType').notNull(), // 'singleDevice' or 'multiDevice'
 	backedUp: integer('backedUp', { mode: 'boolean' }).notNull().default(false),
 	transports: text('transports'), // Stored as comma-separated values
-})
+}, (table) => [
+	index('passkey_userId_index').on(table.userId),
+]
+)
 
 export const passwordRelations = relations(password, ({ one }) => ({
 	user: one(user, {

@@ -1,6 +1,6 @@
 import { createId } from '@paralleldrive/cuid2'
 import { relations } from 'drizzle-orm'
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import { user } from './user'
 
 export const note = sqliteTable('Note', {
@@ -17,7 +17,10 @@ export const note = sqliteTable('Note', {
 			onDelete: 'cascade',
 			onUpdate: 'cascade',
 		}),
-})
+}, (table) => [
+	index('note_owner_id_index').on(table.ownerId),
+	index('note_owner_id_updated_at_index').on(table.ownerId, table.updatedAt),
+])
 
 export const noteImage = sqliteTable('NoteImage', {
 	id: text('id')
@@ -33,7 +36,9 @@ export const noteImage = sqliteTable('NoteImage', {
 			onDelete: 'cascade',
 			onUpdate: 'cascade',
 		}),
-})
+}, (table) => [
+	index('note_image_note_id_index').on(table.noteId),
+])
 
 export const noteRelations = relations(note, ({ one, many }) => ({
 	owner: one(user, {

@@ -1,10 +1,11 @@
-import { searchUsers } from '@prisma/client/sql'
 import { Img } from 'openimg/react'
 import { redirect, Link } from 'react-router'
 import { GeneralErrorBoundary } from '#app/components/error-boundary.tsx'
 import { ErrorList } from '#app/components/forms.tsx'
 import { SearchBar } from '#app/components/search-bar.tsx'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
+import { eq, or, ilike } from 'drizzle-orm'
+import { user, userImage } from '#drizzle/schema'
 import { cn, getUserImgSrc, useDelayedIsPending } from '#app/utils/misc.tsx'
 import { type Route } from './+types/index.ts'
 
@@ -15,7 +16,24 @@ export async function loader({ request }: Route.LoaderArgs) {
 	}
 
 	const like = `%${searchTerm ?? ''}%`
-	const users = await prisma.$queryRawTyped(searchUsers(like))
+	const users = await db
+		.select({
+			id: user.id,
+			username: user.username,
+			name: user.name,
+			email: user.email,
+			imageObjectKey: userImage.objectKey,
+		})
+		.from(user)
+		.leftJoin(userImage, eq(user.id, userImage.userId))
+		.where(
+			or(
+				ilike(user.username, like),
+				ilike(user.name, like),
+				ilike(user.email, like)
+			)
+		)
+		.limit(50)
 	return { status: 'idle', users } as const
 }
 

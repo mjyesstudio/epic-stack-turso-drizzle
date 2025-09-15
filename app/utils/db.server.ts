@@ -1,7 +1,8 @@
 import { styleText } from 'node:util'
 import { remember } from '@epic-web/remember'
+import { resolve } from 'node:path'
+import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
-import Database, {type Database as BetterSqlDatabase} from 'better-sqlite3'
 import * as schema from '#drizzle/schema'
 
 export const db = remember('db', () => {
@@ -11,8 +12,10 @@ export const db = remember('db', () => {
 	// Feel free to change this log threshold to something that makes sense for you
 	const logThreshold = 20
 
-	const sqlite = new Database(process.env.DATABASE_URL!)
-	
+	// Resolve the database path relative to the project root
+	const dbPath = resolve(process.cwd(), process.env.DATABASE_URL)
+	const sqlite = new Database(dbPath)
+
 	sqlite.pragma('journal_mode = WAL')
 
 	const loggingClient = {
@@ -55,7 +58,6 @@ export const db = remember('db', () => {
 		},
 	}
 
-	
 	function logQuery(query: string, duration: number, params: any[]) {
 		const color =
 			duration < logThreshold * 1.1
@@ -78,5 +80,5 @@ export const db = remember('db', () => {
 	}
 
 	// Pass the wrapped client and schema to Drizzle
-	return drizzle(loggingClient as BetterSqlDatabase, { schema })
+	return drizzle({ schema, client: sqlite })
 })

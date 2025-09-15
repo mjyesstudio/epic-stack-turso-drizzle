@@ -55,6 +55,16 @@ export const db = remember('db', () => {
 					}
 					return result
 				},
+				// Add the raw method that better-sqlite3 expects
+				raw: (...params: any[]) => {
+					const start = performance.now()
+					const result = statement.raw(...params)
+					const duration = performance.now() - start
+					if (duration >= logThreshold) {
+						logQuery(source, duration, params)
+					}
+					return result
+				},
 			}
 
 			return loggingStatement

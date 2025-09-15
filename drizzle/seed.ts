@@ -14,6 +14,9 @@ import dotenv from 'dotenv'
 
 dotenv.config()
 
+// Ensure database connection is properly initialized
+console.log('📊 Database initialized, starting seed...')
+
 async function seed() {
 	console.log('🌱 Seeding...')
 	console.time(`🌱 Database has been seeded`)

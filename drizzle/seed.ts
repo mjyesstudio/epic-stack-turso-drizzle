@@ -1,5 +1,5 @@
 import { faker } from '@faker-js/faker'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { MOCK_CODE_GITHUB } from '#app/utils/providers/constants'
 import {
 	createPassword,
@@ -8,6 +8,7 @@ import {
 	getUserImages,
 } from '#tests/db-utils.ts'
 import { insertGitHubUser } from '#tests/mocks/github.ts'
+import * as schema from './schema'
 
 async function seed() {
 	console.log('🌱 Seeding...')
@@ -20,37 +21,52 @@ async function seed() {
 
 	for (let index = 0; index < totalUsers; index++) {
 		const userData = createUser()
-		const user = await prisma.user.create({
-			select: { id: true },
-			data: {
-				...userData,
-				password: { create: createPassword(userData.username) },
-				roles: { connect: { name: 'user' } },
-			},
+		// Create user
+		const [user] = await db.insert(schema.user).values({
+			...userData,
+		}).returning({ id: schema.user.id })
+		
+		if (!user) throw new Error('Failed to create user')
+		
+		// Create password
+		await db.insert(schema.password).values({
+			userId: user.id,
+			...createPassword(userData.username),
 		})
+		
+		// Assign user role
+		const [userRole] = await db.insert(schema.role).values({
+			name: 'user',
+			description: 'Regular user role',
+		}).onConflictDoNothing().returning()
+		
+		if (userRole) {
+			await db.insert(schema.userRole).values({
+				userId: user.id,
+				roleId: userRole.id,
+			})
+		}
 
 		// Upload user profile image
 		const userImage = userImages[index % userImages.length]
 		if (userImage) {
-			await prisma.userImage.create({
-				data: {
-					userId: user.id,
-					objectKey: userImage.objectKey,
-				},
+			await db.insert(schema.userImage).values({
+				userId: user.id,
+				objectKey: userImage.objectKey,
+				altText: userImage.altText || null,
 			})
 		}
 
 		// Create notes with images
 		const notesCount = faker.number.int({ min: 1, max: 3 })
 		for (let noteIndex = 0; noteIndex < notesCount; noteIndex++) {
-			const note = await prisma.note.create({
-				select: { id: true },
-				data: {
-					title: faker.lorem.sentence(),
-					content: faker.lorem.paragraphs(),
-					ownerId: user.id,
-				},
-			})
+			const [note] = await db.insert(schema.note).values({
+				title: faker.lorem.sentence(),
+				content: faker.lorem.paragraphs(),
+				ownerId: user.id,
+			}).returning({ id: schema.note.id })
+			
+			if (!note) throw new Error('Failed to create note')
 
 			// Add images to note
 			const noteImageCount = faker.number.int({ min: 1, max: 3 })
@@ -58,12 +74,10 @@ async function seed() {
 				const imgNumber = faker.number.int({ min: 0, max: 9 })
 				const noteImage = noteImages[imgNumber]
 				if (noteImage) {
-					await prisma.noteImage.create({
-						data: {
-							noteId: note.id,
-							altText: noteImage.altText,
-							objectKey: noteImage.objectKey,
-						},
+					await db.insert(schema.noteImage).values({
+						noteId: note.id,
+						altText: noteImage.altText,
+						objectKey: noteImage.objectKey,
 					})
 				}
 			}
@@ -108,28 +122,56 @@ async function seed() {
 
 	const githubUser = await insertGitHubUser(MOCK_CODE_GITHUB)
 
-	const kody = await prisma.user.create({
-		select: { id: true },
-		data: {
-			email: 'kody@kcd.dev',
-			username: 'kody',
-			name: 'Kody',
-			password: { create: createPassword('kodylovesyou') },
-			connections: {
-				create: {
-					providerName: 'github',
-					providerId: String(githubUser.profile.id),
-				},
-			},
-			roles: { connect: [{ name: 'admin' }, { name: 'user' }] },
-		},
+	// Create Kody user
+	const [kody] = await db.insert(schema.user).values({
+		email: 'kody@kcd.dev',
+		username: 'kody',
+		name: 'Kody',
+	}).returning({ id: schema.user.id })
+	
+	if (!kody) throw new Error('Failed to create Kody user')
+	
+	// Create Kody's password
+	await db.insert(schema.password).values({
+		userId: kody.id,
+		...createPassword('kodylovesyou'),
 	})
-
-	await prisma.userImage.create({
-		data: {
+	
+	// Create GitHub connection
+	await db.insert(schema.connection).values({
+		userId: kody.id,
+		providerName: 'github',
+		providerId: String(githubUser.profile.id),
+	})
+	
+	// Assign admin and user roles
+	const [adminRole] = await db.insert(schema.role).values({
+		name: 'admin',
+		description: 'Administrator role',
+	}).onConflictDoNothing().returning()
+	
+	const [userRole] = await db.insert(schema.role).values({
+		name: 'user',
+		description: 'Regular user role',
+	}).onConflictDoNothing().returning()
+	
+	if (adminRole) {
+		await db.insert(schema.userRole).values({
 			userId: kody.id,
-			objectKey: kodyImages.kodyUser.objectKey,
-		},
+			roleId: adminRole.id,
+		})
+	}
+	
+	if (userRole) {
+		await db.insert(schema.userRole).values({
+			userId: kody.id,
+			roleId: userRole.id,
+		})
+	}
+
+	await db.insert(schema.userImage).values({
+		userId: kody.id,
+		objectKey: kodyImages.kodyUser.objectKey,
 	})
 
 	// Create Kody's notes
@@ -221,23 +263,20 @@ async function seed() {
 	]
 
 	for (const noteData of kodyNotes) {
-		const note = await prisma.note.create({
-			select: { id: true },
-			data: {
-				id: noteData.id,
-				title: noteData.title,
-				content: noteData.content,
-				ownerId: kody.id,
-			},
-		})
+		const [note] = await db.insert(schema.note).values({
+			id: noteData.id,
+			title: noteData.title,
+			content: noteData.content,
+			ownerId: kody.id,
+		}).returning({ id: schema.note.id })
+		
+		if (!note) throw new Error('Failed to create Kody note')
 
 		for (const image of noteData.images) {
-			await prisma.noteImage.create({
-				data: {
-					noteId: note.id,
-					altText: image.altText,
-					objectKey: image.objectKey,
-				},
+			await db.insert(schema.noteImage).values({
+				noteId: note.id,
+				altText: image.altText,
+				objectKey: image.objectKey,
 			})
 		}
 	}
@@ -253,7 +292,7 @@ seed()
 		process.exit(1)
 	})
 	.finally(async () => {
-		await prisma.$disconnect()
+		// No explicit disconnect needed for better-sqlite3
 	})
 
 // we're ok to import from the test directory in this file

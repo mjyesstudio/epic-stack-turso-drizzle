@@ -1,37 +1,82 @@
 import { styleText } from 'node:util'
 import { remember } from '@epic-web/remember'
-// Changed import due to issue: https://github.com/remix-run/react-router/pull/12644
-import { PrismaClient } from '@prisma/client/index.js'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import Database, {type Database as BetterSqlDatabase} from 'better-sqlite3'
+import * as schema from '#drizzle/schema'
 
-export const prisma = remember('prisma', () => {
+export const db = remember('db', () => {
 	// NOTE: if you change anything in this function you'll need to restart
 	// the dev server to see your changes.
 
 	// Feel free to change this log threshold to something that makes sense for you
 	const logThreshold = 20
 
-	const client = new PrismaClient({
-		log: [
-			{ level: 'query', emit: 'event' },
-			{ level: 'error', emit: 'stdout' },
-			{ level: 'warn', emit: 'stdout' },
-		],
-	})
-	client.$on('query', async (e) => {
-		if (e.duration < logThreshold) return
+	const sqlite = new Database(process.env.DATABASE_URL!)
+	
+	sqlite.pragma('journal_mode = WAL')
+
+	const loggingClient = {
+		...sqlite,
+		prepare: (source: string) => {
+			const statement = sqlite.prepare(source)
+
+			const loggingStatement = {
+				...statement,
+				get: (...params: any[]) => {
+					const start = performance.now()
+					const result = statement.get(...params)
+					const duration = performance.now() - start
+					if (duration >= logThreshold) {
+						logQuery(source, duration, params)
+					}
+					return result
+				},
+				all: (...params: any[]) => {
+					const start = performance.now()
+					const result = statement.all(...params)
+					const duration = performance.now() - start
+					if (duration >= logThreshold) {
+						logQuery(source, duration, params)
+					}
+					return result
+				},
+				run: (...params: any[]) => {
+					const start = performance.now()
+					const result = statement.run(...params)
+					const duration = performance.now() - start
+					if (duration >= logThreshold) {
+						logQuery(source, duration, params)
+					}
+					return result
+				},
+			}
+
+			return loggingStatement
+		},
+	}
+
+	
+	function logQuery(query: string, duration: number, params: any[]) {
 		const color =
-			e.duration < logThreshold * 1.1
+			duration < logThreshold * 1.1
 				? 'green'
-				: e.duration < logThreshold * 1.2
+				: duration < logThreshold * 1.2
 					? 'blue'
-					: e.duration < logThreshold * 1.3
+					: duration < logThreshold * 1.3
 						? 'yellow'
-						: e.duration < logThreshold * 1.4
+						: duration < logThreshold * 1.4
 							? 'redBright'
 							: 'red'
-		const dur = styleText(color, `${e.duration}ms`)
-		console.info(`prisma:query - ${dur} - ${e.query}`)
-	})
-	void client.$connect()
-	return client
+
+		const formattedDuration = styleText(color, `${duration.toFixed(3)}ms`)
+		const formattedQuery = query.replace(/\s+/g, ' ') // Compact query for logging
+		const formattedParams = JSON.stringify(params)
+
+		console.info(
+			`[Drizzle] ${formattedDuration} - Query: ${formattedQuery} - Params: ${formattedParams}`,
+		)
+	}
+
+	// Pass the wrapped client and schema to Drizzle
+	return drizzle(loggingClient as BetterSqlDatabase, { schema })
 })

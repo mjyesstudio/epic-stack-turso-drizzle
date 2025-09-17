@@ -4,7 +4,7 @@ import { GeneralErrorBoundary } from '#app/components/error-boundary.tsx'
 import { ErrorList } from '#app/components/forms.tsx'
 import { SearchBar } from '#app/components/search-bar.tsx'
 import { db } from '#app/utils/db.server.ts'
-import { eq, or, ilike } from 'drizzle-orm'
+import { eq, or, like, sql } from 'drizzle-orm'
 import { user, userImage } from '#drizzle/schema'
 import { cn, getUserImgSrc, useDelayedIsPending } from '#app/utils/misc.tsx'
 import { type Route } from './+types/index.ts'
@@ -28,9 +28,9 @@ export async function loader({ request }: Route.LoaderArgs) {
 		.leftJoin(userImage, eq(user.id, userImage.userId))
 		.where(
 			or(
-				ilike(user.username, like),
-				ilike(user.name, like),
-				ilike(user.email, like)
+				sql`LOWER(${user.username}) LIKE LOWER(${like})`,
+				sql`LOWER(${user.name}) LIKE LOWER(${like})`,
+				sql`LOWER(${user.email}) LIKE LOWER(${like})`
 			)
 		)
 		.limit(50)

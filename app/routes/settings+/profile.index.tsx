@@ -10,13 +10,15 @@ import { Button } from '#app/components/ui/button.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
 import { StatusButton } from '#app/components/ui/status-button.tsx'
 import { requireUserId, sessionKey } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { getUserImgSrc, useDoubleCheck } from '#app/utils/misc.tsx'
 import { authSessionStorage } from '#app/utils/session.server.ts'
 import { redirectWithToast } from '#app/utils/toast.server.ts'
 import { NameSchema, UsernameSchema } from '#app/utils/user-validation.ts'
 import { type Route } from './+types/profile.index.ts'
 import { twoFAVerificationType } from './profile.two-factor.tsx'
+import { and, eq, gt, not } from 'drizzle-orm'
+import { user as userSchema, password as passwordSchema, session, verification } from '#drizzle/schema'
 
 export const handle: SEOHandle = {
 	getSitemapEntries: () => null,
@@ -29,36 +31,34 @@ const ProfileFormSchema = z.object({
 
 export async function loader({ request }: Route.LoaderArgs) {
 	const userId = await requireUserId(request)
-	const user = await prisma.user.findUniqueOrThrow({
-		where: { id: userId },
-		select: {
+	const user = await db.query.user.findFirst({
+		where: eq(userSchema.id, userId),
+		columns: {
 			id: true,
 			name: true,
 			username: true,
 			email: true,
+		},
+		with: {
 			image: {
-				select: { objectKey: true },
-			},
-			_count: {
-				select: {
-					sessions: {
-						where: {
-							expirationDate: { gt: new Date() },
-						},
-					},
-				},
+				columns: {
+					objectKey:true
+				}
 			},
 		},
+		extras: {
+			_count:  db.$count(session, and( gt(session.expirationDate, new Date()), eq(session.userId, userSchema.id))).as('_count'),
+		}
 	})
 
-	const twoFactorVerification = await prisma.verification.findUnique({
-		select: { id: true },
-		where: { target_type: { type: twoFAVerificationType, target: userId } },
+	const twoFactorVerification = await db.query.verification.findFirst({
+		columns: { id: true },
+		where: and(eq(verification.type, twoFAVerificationType), eq(verification.target, userId)),
 	})
 
-	const password = await prisma.password.findUnique({
-		select: { userId: true },
-		where: { userId },
+	const password = await db.query.password.findFirst({
+		columns: { userId: true },
+		where: eq(passwordSchema?.userId, userId)
 	})
 
 	return {
@@ -103,8 +103,8 @@ export default function EditUserProfile({ loaderData }: Route.ComponentProps) {
 			<div className="flex justify-center">
 				<div className="relative size-52">
 					<Img
-						src={getUserImgSrc(loaderData.user.image?.objectKey)}
-						alt={loaderData.user.name ?? loaderData.user.username}
+						src={getUserImgSrc(loaderData.user?.image?.objectKey)}
+						alt={loaderData.user?.name ?? loaderData.user?.username}
 						className="h-full w-full rounded-full object-cover"
 						width={832}
 						height={832}
@@ -133,7 +133,7 @@ export default function EditUserProfile({ loaderData }: Route.ComponentProps) {
 				<div>
 					<Link to="change-email">
 						<Icon name="envelope-closed">
-							Change email from {loaderData.user.email}
+							Change email from {loaderData.user?.email}
 						</Icon>
 					</Link>
 				</div>
@@ -183,9 +183,9 @@ async function profileUpdateAction({ userId, formData }: ProfileActionArgs) {
 	const submission = await parseWithZod(formData, {
 		async: true,
 		schema: ProfileFormSchema.superRefine(async ({ username }, ctx) => {
-			const existingUsername = await prisma.user.findUnique({
-				where: { username },
-				select: { id: true },
+			const existingUsername = await db.query.user.findFirst({
+				where: eq(userSchema.username, username),
+				columns: { id: true },
 			})
 			if (existingUsername && existingUsername.id !== userId) {
 				ctx.addIssue({
@@ -205,13 +205,11 @@ async function profileUpdateAction({ userId, formData }: ProfileActionArgs) {
 
 	const { username, name } = submission.value
 
-	await prisma.user.update({
-		select: { username: true },
-		where: { id: userId },
-		data: {
-			name: name,
+	await db.update(userSchema).set({
+		name: name,
 			username: username,
-		},
+	}).where(eq(userSchema.id, userId)).returning({
+		username: userSchema.username
 	})
 
 	return {
@@ -234,8 +232,8 @@ function UpdateProfile({
 			return parseWithZod(formData, { schema: ProfileFormSchema })
 		},
 		defaultValue: {
-			username: loaderData.user.username,
-			name: loaderData.user.name,
+			username: loaderData.user?.username,
+			name: loaderData.user?.name,
 		},
 	})
 
@@ -287,12 +285,12 @@ async function signOutOfSessionsAction({ request, userId }: ProfileActionArgs) {
 		sessionId,
 		'You must be authenticated to sign out of other sessions',
 	)
-	await prisma.session.deleteMany({
-		where: {
-			userId,
-			id: { not: sessionId },
-		},
-	})
+	await db.delete(session).where(
+		and(
+			eq(session.userId, userId),
+			not(eq(session.id, sessionId))
+		)
+	)
 	return { status: 'success' } as const
 }
 
@@ -304,7 +302,7 @@ function SignOutOfSessions({
 	const dc = useDoubleCheck()
 
 	const fetcher = useFetcher<typeof signOutOfSessionsAction>()
-	const otherSessionsCount = loaderData.user._count.sessions - 1
+	const otherSessionsCount = (loaderData.user?._count ?? 1) - 1
 	return (
 		<div>
 			{otherSessionsCount ? (
@@ -337,7 +335,7 @@ function SignOutOfSessions({
 }
 
 async function deleteDataAction({ userId }: ProfileActionArgs) {
-	await prisma.user.delete({ where: { id: userId } })
+	await db.delete(userSchema).where(eq(userSchema.id, userId))
 	return redirectWithToast('/', {
 		type: 'success',
 		title: 'Data Deleted',

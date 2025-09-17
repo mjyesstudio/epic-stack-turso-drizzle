@@ -1,7 +1,10 @@
+import { permission } from './../../drizzle/schema/rbac';
 import { data } from 'react-router'
 import { requireUserId } from './auth.server.ts'
-import { prisma } from './db.server.ts'
+import { db } from './db.server.ts'
+import { user, userRole, role, rolePermission, permission as permissionSchema } from '#drizzle/schema'
 import { type PermissionString, parsePermissionString } from './user.ts'
+import { eq, and, or, inArray, isNull } from 'drizzle-orm'
 
 export async function requireUserWithPermission(
 	request: Request,
@@ -9,25 +12,29 @@ export async function requireUserWithPermission(
 ) {
 	const userId = await requireUserId(request)
 	const permissionData = parsePermissionString(permission)
-	const user = await prisma.user.findFirst({
-		select: { id: true },
-		where: {
-			id: userId,
-			roles: {
-				some: {
-					permissions: {
-						some: {
-							...permissionData,
-							access: permissionData.access
-								? { in: permissionData.access }
-								: undefined,
-						},
-					},
-				},
-			},
-		},
-	})
-	if (!user) {
+	
+	const permissionConditions = [
+		eq(user.id, userId),
+		eq(permissionSchema.action, permissionData.action),
+		eq(permissionSchema.entity, permissionData.entity),
+	]
+	
+	if (permissionData.access) {
+		permissionConditions.push(inArray(permissionSchema.access, permissionData.access))
+	}
+	
+	const userRecord = await db
+		.select({ id: user.id })
+		.from(user)
+		.innerJoin(userRole, eq(user.id, userRole.userId))
+		.innerJoin(role, eq(userRole.roleId, role.id))
+		.innerJoin(rolePermission, eq(role.id, rolePermission.roleId))
+		.innerJoin(permissionSchema, eq(rolePermission.permissionId, permissionSchema.id))
+		.where(and(...permissionConditions))
+		.limit(1)
+		.then(rows => rows[0])
+	
+	if (!userRecord) {
 		throw data(
 			{
 				error: 'Unauthorized',
@@ -37,16 +44,26 @@ export async function requireUserWithPermission(
 			{ status: 403 },
 		)
 	}
-	return user.id
+	return userRecord.id
 }
 
 export async function requireUserWithRole(request: Request, name: string) {
 	const userId = await requireUserId(request)
-	const user = await prisma.user.findFirst({
-		select: { id: true },
-		where: { id: userId, roles: { some: { name } } },
-	})
-	if (!user) {
+	const userRecord = await db
+		.select({ id: user.id })
+		.from(user)
+		.innerJoin(userRole, eq(user.id, userRole.userId))
+		.innerJoin(role, eq(userRole.roleId, role.id))
+		.where(
+			and(
+				eq(user.id, userId),
+				eq(role.name, name)
+			)
+		)
+		.limit(1)
+		.then(rows => rows[0])
+	
+	if (!userRecord) {
 		throw data(
 			{
 				error: 'Unauthorized',
@@ -56,5 +73,5 @@ export async function requireUserWithRole(request: Request, name: string) {
 			{ status: 403 },
 		)
 	}
-	return user.id
+	return userRecord.id
 }

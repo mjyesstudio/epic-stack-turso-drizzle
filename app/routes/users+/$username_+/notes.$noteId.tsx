@@ -13,35 +13,41 @@ import { Button } from '#app/components/ui/button.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
 import { StatusButton } from '#app/components/ui/status-button.tsx'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { getNoteImgSrc, useIsPending } from '#app/utils/misc.tsx'
 import { requireUserWithPermission } from '#app/utils/permissions.server.ts'
 import { redirectWithToast } from '#app/utils/toast.server.ts'
 import { userHasPermission, useOptionalUser } from '#app/utils/user.ts'
 import { type Route } from './+types/notes.$noteId.ts'
 import { type Route as NotesRoute } from './+types/notes.ts'
+import { eq } from 'drizzle-orm'
+import { note as noteSchema } from '#drizzle/schema/note.ts'
 
 export async function loader({ params }: Route.LoaderArgs) {
-	const note = await prisma.note.findUnique({
-		where: { id: params.noteId },
-		select: {
+	const note = await db.query.note.findFirst({
+		// where: { id: params.noteId },
+		where: eq(noteSchema.id, params.noteId),
+		columns: {
 			id: true,
 			title: true,
 			content: true,
 			ownerId: true,
 			updatedAt: true,
+		},
+		with: {
 			images: {
-				select: {
+				columns: {
 					altText: true,
 					objectKey: true,
 				},
+				orderBy: (image, { desc }) => [desc(image.createdAt)],
 			},
-		},
+		}
 	})
 
 	invariantResponse(note, 'Not found', { status: 404 })
 
-	const date = new Date(note.updatedAt)
+	const date = new Date(note.updatedAt!)
 	const timeAgo = formatDistanceToNow(date)
 
 	return { note, timeAgo }
@@ -67,9 +73,14 @@ export async function action({ request }: Route.ActionArgs) {
 
 	const { noteId } = submission.value
 
-	const note = await prisma.note.findFirst({
-		select: { id: true, ownerId: true, owner: { select: { username: true } } },
-		where: { id: noteId },
+	const note = await db.query.note.findFirst({
+		columns: { id: true, ownerId: true },
+		with: {
+			owner: {
+				columns: { username: true },
+			},
+		},
+		where: eq(noteSchema.id, noteId),
 	})
 	invariantResponse(note, 'Not found', { status: 404 })
 
@@ -79,7 +90,7 @@ export async function action({ request }: Route.ActionArgs) {
 		isOwner ? `delete:note:own` : `delete:note:any`,
 	)
 
-	await prisma.note.delete({ where: { id: note.id } })
+	await db.delete(noteSchema).where(eq(noteSchema.id, noteId))
 
 	return redirectWithToast(`/users/${note.owner.username}/notes`, {
 		type: 'success',

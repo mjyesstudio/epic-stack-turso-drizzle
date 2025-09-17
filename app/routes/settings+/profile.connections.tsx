@@ -19,7 +19,9 @@ import {
 	providerIcons,
 	providerNames,
 } from '#app/utils/connections.tsx'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
+import { eq, and, count } from 'drizzle-orm'
+import { connection as connectionSchema, password as passwordSchema } from '#drizzle/schema/auth.ts'
 import { pipeHeaders } from '#app/utils/headers.server.js'
 import { makeTimings } from '#app/utils/timing.server.ts'
 import { createToastHeaders } from '#app/utils/toast.server.ts'
@@ -32,26 +34,38 @@ export const handle: BreadcrumbHandle & SEOHandle = {
 }
 
 async function userCanDeleteConnections(userId: string) {
-	const user = await prisma.user.findUnique({
-		select: {
-			password: { select: { userId: true } },
-			_count: { select: { connections: true } },
-		},
-		where: { id: userId },
-	})
+	const [password] = await db
+		.select({ userId: passwordSchema.userId })
+		.from(passwordSchema)
+		.where(eq(passwordSchema.userId, userId))
+		.limit(1)
+
 	// user can delete their connections if they have a password
-	if (user?.password) return true
+	if (password) return true
+
+	// check if user has more than one connection
+	const [connectionCount] = await db
+		.select({ count: count(connectionSchema.id) })
+		.from(connectionSchema)
+		.where(eq(connectionSchema.userId, userId))
+		.limit(1)
+
 	// users have to have more than one remaining connection to delete one
-	return Boolean(user?._count.connections && user?._count.connections > 1)
+	return Boolean(connectionCount?.count && connectionCount.count > 1)
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
 	const userId = await requireUserId(request)
 	const timings = makeTimings('profile connections loader')
-	const rawConnections = await prisma.connection.findMany({
-		select: { id: true, providerName: true, providerId: true, createdAt: true },
-		where: { userId },
-	})
+	const rawConnections = await db
+		.select({
+			id: connectionSchema.id,
+			providerName: connectionSchema.providerName,
+			providerId: connectionSchema.providerId,
+			createdAt: connectionSchema.createdAt,
+		})
+		.from(connectionSchema)
+		.where(eq(connectionSchema.userId, userId))
 	const connections: Array<{
 		providerName: ProviderName
 		id: string
@@ -72,7 +86,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 			...connectionData,
 			providerName,
 			id: connection.id,
-			createdAtFormatted: connection.createdAt.toLocaleString(),
+			createdAtFormatted: (connection.createdAt || new Date()).toLocaleString(),
 		})
 	}
 
@@ -100,12 +114,14 @@ export async function action({ request }: Route.ActionArgs) {
 	)
 	const connectionId = formData.get('connectionId')
 	invariantResponse(typeof connectionId === 'string', 'Invalid connectionId')
-	await prisma.connection.delete({
-		where: {
-			id: connectionId,
-			userId: userId,
-		},
-	})
+	await db
+		.delete(connectionSchema)
+		.where(
+			and(
+				eq(connectionSchema.id, connectionId),
+				eq(connectionSchema.userId, userId),
+			),
+		)
 	const toastHeaders = await createToastHeaders({
 		title: 'Deleted',
 		description: 'Your connection has been deleted.',

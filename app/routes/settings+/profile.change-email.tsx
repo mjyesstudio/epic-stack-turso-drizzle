@@ -11,7 +11,7 @@ import {
 	requireRecentVerification,
 } from '#app/routes/_auth+/verify.server.ts'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { sendEmail } from '#app/utils/email.server.ts'
 import { useIsPending } from '#app/utils/misc.tsx'
 import { EmailSchema } from '#app/utils/user-validation.ts'
@@ -19,6 +19,8 @@ import { verifySessionStorage } from '#app/utils/verification.server.ts'
 import { type Route } from './+types/profile.change-email.ts'
 import { EmailChangeEmail } from './profile.change-email.server.tsx'
 import { type BreadcrumbHandle } from './profile.tsx'
+import { eq } from 'drizzle-orm'
+import {user as userSchema} from '#drizzle/schema'
 
 export const handle: BreadcrumbHandle & SEOHandle = {
 	breadcrumb: <Icon name="envelope-closed">Change Email</Icon>,
@@ -34,9 +36,10 @@ const ChangeEmailSchema = z.object({
 export async function loader({ request }: Route.LoaderArgs) {
 	await requireRecentVerification(request)
 	const userId = await requireUserId(request)
-	const user = await prisma.user.findUnique({
-		where: { id: userId },
-		select: { email: true },
+	const user = await db.query.user.findFirst({
+		// where: { id: userId },
+		where: eq(userSchema.id, userId),
+		columns: { email: true },
 	})
 	if (!user) {
 		const params = new URLSearchParams({ redirectTo: request.url })
@@ -50,8 +53,8 @@ export async function action({ request }: Route.ActionArgs) {
 	const formData = await request.formData()
 	const submission = await parseWithZod(formData, {
 		schema: ChangeEmailSchema.superRefine(async (data, ctx) => {
-			const existingUser = await prisma.user.findUnique({
-				where: { email: data.email },
+			const existingUser = await db.query.user.findFirst({
+				where: eq(userSchema.email, data.email)
 			})
 			if (existingUser) {
 				ctx.addIssue({

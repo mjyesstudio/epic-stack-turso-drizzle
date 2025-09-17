@@ -1,6 +1,8 @@
 // learn more: https://fly.io/docs/reference/configuration/#services-http_checks
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
+import { count } from 'drizzle-orm'
 import { type Route } from './+types/healthcheck.ts'
+import { user as userSchema } from '#drizzle/schema'
 
 export async function loader({ request }: Route.LoaderArgs) {
 	const host =
@@ -10,7 +12,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 		// if we can connect to the database and make a simple query
 		// and make a HEAD request to ourselves, then we're good.
 		await Promise.all([
-			prisma.user.count(),
+			db.select({count: count()}).from(userSchema),
 			fetch(`${new URL(request.url).protocol}${host}`, {
 				method: 'HEAD',
 				headers: { 'X-Healthcheck': 'true' },

@@ -6,8 +6,11 @@ import { z } from 'zod'
 import { Button } from '#app/components/ui/button.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { type Route } from './+types/profile.passkeys.ts'
+import { and, eq } from 'drizzle-orm'
+import { user } from '#drizzle/schema/user.ts'
+import { passkey } from '#drizzle/schema/auth.ts'
 
 export const handle = {
 	breadcrumb: <Icon name="passkey">Passkeys</Icon>,
@@ -15,10 +18,10 @@ export const handle = {
 
 export async function loader({ request }: Route.LoaderArgs) {
 	const userId = await requireUserId(request)
-	const passkeys = await prisma.passkey.findMany({
-		where: { userId },
-		orderBy: { createdAt: 'desc' },
-		select: {
+	const passkeys = await db.query.passkey.findMany({
+		where: eq(passkey.userId, userId),
+		orderBy: (passkey, {desc}) => [desc(passkey.createdAt)],
+		columns: {
 			id: true,
 			deviceType: true,
 			createdAt: true,
@@ -41,12 +44,12 @@ export async function action({ request }: Route.ActionArgs) {
 			)
 		}
 
-		await prisma.passkey.delete({
-			where: {
-				id: passkeyId,
-				userId, // Ensure the passkey belongs to the user
-			},
-		})
+		await db.delete(passkey).where(
+			and(
+				eq(passkey.id, passkeyId),
+				eq(passkey.userId, userId)
+			)
+		)
 		return Response.json({ status: 'success' })
 	}
 
@@ -161,7 +164,7 @@ export default function Passkeys({ loaderData }: Route.ComponentProps) {
 									</span>
 								</div>
 								<div className="text-muted-foreground text-sm">
-									Registered {formatDistanceToNow(new Date(passkey.createdAt))}{' '}
+									Registered {formatDistanceToNow(new Date(passkey.createdAt!))}{' '}
 									ago
 								</div>
 							</div>

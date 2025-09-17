@@ -1,7 +1,7 @@
 import { faker } from '@faker-js/faker'
-import { type NoteImage, type Note } from '@prisma/client'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { expect, test } from '#tests/playwright-utils.ts'
+import { Note, NoteImage, note as noteSchema } from '#drizzle/schema/note.ts'
 
 test('Users can create note with an image', async ({
 	page,
@@ -71,13 +71,13 @@ test('Users can create note with multiple images', async ({
 test('Users can edit note image', async ({ page, navigate, login }) => {
 	const user = await login()
 
-	const note = await prisma.note.create({
-		select: { id: true },
-		data: {
-			...createNoteWithImage(),
+	const note = await db.insert(noteSchema).values({
+		...createNoteWithImage(),
 			ownerId: user.id,
-		},
-	})
+	}).returning({
+		id: noteSchema.id
+	}).get()
+
 	await navigate('/users/:username/notes/:noteId', {
 		username: user.username,
 		noteId: note.id,
@@ -100,13 +100,14 @@ test('Users can edit note image', async ({ page, navigate, login }) => {
 test('Users can delete note image', async ({ page, navigate, login }) => {
 	const user = await login()
 
-	const note = await prisma.note.create({
-		select: { id: true, title: true },
-		data: {
-			...createNoteWithImage(),
+	const note = await db.insert(noteSchema).values({
+		...createNoteWithImage(),
 			ownerId: user.id,
-		},
-	})
+	}).returning({
+		id: noteSchema.id,
+		title: noteSchema.title
+	}).get()
+
 	await navigate('/users/:username/notes/:noteId', {
 		username: user.username,
 		noteId: note.id,

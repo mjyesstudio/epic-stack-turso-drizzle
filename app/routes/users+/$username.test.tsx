@@ -8,19 +8,23 @@ import setCookieParser from 'set-cookie-parser'
 import { test } from 'vitest'
 import { loader as rootLoader } from '#app/root.tsx'
 import { getSessionExpirationDate, sessionKey } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { authSessionStorage } from '#app/utils/session.server.ts'
 import { createUser, getUserImages } from '#tests/db-utils.ts'
 import { default as UsernameRoute, loader } from './$username.tsx'
+import { user as userSchema, userImage as userImageSchema, session as sessionSchema} from '#drizzle/schema'
 
 test('The user profile when not logged in as self', async () => {
 	const userImages = await getUserImages()
 	const userImage =
 		userImages[faker.number.int({ min: 0, max: userImages.length - 1 })]
-	const user = await prisma.user.create({
-		select: { id: true, username: true, name: true },
-		data: { ...createUser(), image: { create: userImage } },
-	})
+		const user = await db.insert(userSchema).values({
+			...createUser(),
+		}).returning({id: userSchema.id, username: userSchema.username, name: userSchema.name}).get()
+
+		if(userImage?.objectKey){
+			const image = await db.insert(userImageSchema).values({...userImage, userId: user.id})
+		}
 	const App = createRoutesStub([
 		{
 			path: '/users/:username',
@@ -42,17 +46,18 @@ test('The user profile when logged in as self', async () => {
 	const userImages = await getUserImages()
 	const userImage =
 		userImages[faker.number.int({ min: 0, max: userImages.length - 1 })]
-	const user = await prisma.user.create({
-		select: { id: true, username: true, name: true },
-		data: { ...createUser(), image: { create: userImage } },
-	})
-	const session = await prisma.session.create({
-		select: { id: true },
-		data: {
+
+		const user = await db.insert(userSchema).values({
+			...createUser(),
+		}).returning({id: userSchema.id, username: userSchema.username, name: userSchema.name}).get()
+
+		if(userImage?.objectKey){
+			const image = await db.insert(userImageSchema).values({...userImage, userId: user.id})
+		}
+		const session = await db.insert(sessionSchema).values({
 			expirationDate: getSessionExpirationDate(),
 			userId: user.id,
-		},
-	})
+		}).returning({id: sessionSchema.id}).get()
 
 	const authSession = await authSessionStorage.getSession()
 	authSession.set(sessionKey, session.id)

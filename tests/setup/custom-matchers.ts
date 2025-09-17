@@ -1,7 +1,7 @@
 import * as setCookieParser from 'set-cookie-parser'
 import { expect } from 'vitest'
 import { sessionKey } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { authSessionStorage } from '#app/utils/session.server.ts'
 import {
 	type ToastInput,
@@ -11,6 +11,8 @@ import {
 import { convertSetCookieToCookie } from '#tests/utils.ts'
 
 import '@testing-library/jest-dom/vitest'
+import { and, eq } from 'drizzle-orm'
+import { session as sessionSchema} from '#drizzle/schema/auth.ts'
 
 expect.extend({
 	toHaveRedirect(response: unknown, redirectTo?: string) {
@@ -104,9 +106,9 @@ expect.extend({
 			}
 		}
 
-		const session = await prisma.session.findUnique({
-			select: { id: true },
-			where: { userId, id: sessionValue },
+		const session = await db.query.session.findFirst({
+			columns: { id: true },
+			where: and(eq(sessionSchema.userId, userId), eq(sessionSchema.id, sessionValue))
 		})
 
 		return {

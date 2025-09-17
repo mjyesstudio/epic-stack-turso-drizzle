@@ -1,5 +1,5 @@
+import { PasswordSchema } from './../app/utils/user-validation';
 import { test as base, type Response } from '@playwright/test'
-import { type User as UserModel } from '@prisma/client'
 import { href, type Register } from 'react-router'
 import * as setCookieParser from 'set-cookie-parser'
 import {
@@ -7,7 +7,7 @@ import {
 	getSessionExpirationDate,
 	sessionKey,
 } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { MOCK_CODE_GITHUB_HEADER } from '#app/utils/providers/constants.js'
 import { normalizeEmail } from '#app/utils/providers/provider.js'
 import { authSessionStorage } from '#app/utils/session.server.ts'
@@ -17,14 +17,17 @@ import {
 	deleteGitHubUser,
 	insertGitHubUser,
 } from './mocks/github.ts'
+import { eq } from 'drizzle-orm'
+import { user as userSchema, userRole as userRoleSchema, role as roleSchema, password as passwordSchema, session as sessionSchema} from '#drizzle/schema'
+import { invariant } from '@epic-web/invariant'
 
 export * from './db-utils.ts'
 
 type GetOrInsertUserOptions = {
 	id?: string
-	username?: UserModel['username']
+	username?: User['username']
 	password?: string
-	email?: UserModel['email']
+	email?: User['email']
 }
 
 type User = {
@@ -42,25 +45,39 @@ async function getOrInsertUser({
 }: GetOrInsertUserOptions = {}): Promise<User> {
 	const select = { id: true, email: true, username: true, name: true }
 	if (id) {
-		return await prisma.user.findUniqueOrThrow({
-			select,
-			where: { id: id },
+		const user =  await db.query.user.findFirst({
+			where: eq(userSchema.id, id),
 		})
+		invariant(user, 'user is not found');
+		return user;
 	} else {
 		const userData = createUser()
 		username ??= userData.username
 		password ??= userData.username
 		email ??= userData.email
-		return await prisma.user.create({
-			select,
-			data: {
-				...userData,
+		const user = await db.insert(userSchema).values({
+			...userData,
 				email,
 				username,
-				roles: { connect: { name: 'user' } },
-				password: { create: { hash: await getPasswordHash(password) } },
-			},
+		}).returning({id: userSchema.id}).get()
+
+		const userRole = await db.query.role.findFirst({
+			where: eq(roleSchema.name, 'user')
+		}) 
+		invariant(userRole, 'user role is not found')
+		const userToRole = await db.insert(userRoleSchema).values({
+			userId: user.id,
+			roleId: userRole.id
 		})
+		const passwordRecord = await db.insert(passwordSchema).values({
+			hash: await getPasswordHash(password),
+			userId: user.id
+		}).returning({}).get()
+
+		const userRecord = await db.query.user.findFirst({
+			where: eq(userSchema.id, user.id)
+		})
+		return userRecord!
 	}
 }
 
@@ -86,20 +103,19 @@ export const test = base.extend<{
 			userId = user.id
 			return user
 		})
-		await prisma.user.delete({ where: { id: userId } }).catch(() => {})
+		await db.delete(userSchema).where(eq(userSchema.id, userId!))
 	},
 	login: async ({ page }, use) => {
 		let userId: string | undefined = undefined
 		await use(async (options) => {
 			const user = await getOrInsertUser(options)
 			userId = user.id
-			const session = await prisma.session.create({
-				data: {
-					expirationDate: getSessionExpirationDate(),
-					userId: user.id,
-				},
-				select: { id: true },
-			})
+			const session = await db.insert(sessionSchema).values({
+				expirationDate: getSessionExpirationDate(),
+				userId: user.id,
+			}).returning({
+				id: sessionSchema.id
+			}).get()
 
 			const authSession = await authSessionStorage.getSession()
 			authSession.set(sessionKey, session.id)
@@ -115,7 +131,7 @@ export const test = base.extend<{
 			await page.context().addCookies([newConfig])
 			return user
 		})
-		await prisma.user.deleteMany({ where: { id: userId } })
+		await db.delete(userSchema).where(eq(userSchema.id, userId!));
 	},
 	prepareGitHubUser: async ({ page }, use, testInfo) => {
 		await page.route(/\/auth\/github(?!\/callback)/, async (route, request) => {
@@ -133,13 +149,17 @@ export const test = base.extend<{
 			return newGitHubUser
 		})
 
-		const user = await prisma.user.findUnique({
-			select: { id: true, name: true },
-			where: { email: normalizeEmail(ghUser!.primaryEmail) },
+		const userRecord = await db.query.user.findFirst({
+			where: eq(userSchema.email, normalizeEmail(ghUser!.primaryEmail)),
+			columns: {
+				id: true,
+				name: true,
+			}
 		})
-		if (user) {
-			await prisma.user.delete({ where: { id: user.id } })
-			await prisma.session.deleteMany({ where: { userId: user.id } })
+
+		if (userRecord) {
+			await db.delete(userSchema).where(eq(userSchema.id, userRecord.id))
+			await db.delete(sessionSchema).where(eq(sessionSchema.userId, userRecord.id))
 		}
 		await deleteGitHubUser(ghUser!.primaryEmail)
 	},

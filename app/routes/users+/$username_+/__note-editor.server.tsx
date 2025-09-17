@@ -4,13 +4,16 @@ import { createId as cuid } from '@paralleldrive/cuid2'
 import { data, redirect, type ActionFunctionArgs } from 'react-router'
 import { z } from 'zod'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { uploadNoteImage } from '#app/utils/storage.server.ts'
 import {
 	MAX_UPLOAD_SIZE,
 	NoteEditorSchema,
 	type ImageFieldset,
 } from './__note-editor'
+import { and, eq } from 'drizzle-orm'
+import { note as noteSchema, noteImage as noteImageSchema } from '#drizzle/schema'
+import { sql } from 'drizzle-orm'
 
 function imageHasFile(
 	image: ImageFieldset,
@@ -35,9 +38,13 @@ export async function action({ request }: ActionFunctionArgs) {
 		schema: NoteEditorSchema.superRefine(async (data, ctx) => {
 			if (!data.id) return
 
-			const note = await prisma.note.findUnique({
-				select: { id: true },
-				where: { id: data.id, ownerId: userId },
+			const note = await db.query.note.findFirst({
+				columns: { id: true },
+				where: and(
+					eq(noteSchema.id, data.id),
+					eq(noteSchema.ownerId, userId)
+				)
+
 			})
 			if (!note) {
 				ctx.addIssue({
@@ -97,33 +104,79 @@ export async function action({ request }: ActionFunctionArgs) {
 		newImages = [],
 	} = submission.value
 
-	const updatedNote = await prisma.note.upsert({
-		select: { id: true, owner: { select: { username: true } } },
-		where: { id: noteId },
-		create: {
-			id: noteId,
-			ownerId: userId,
-			title,
-			content,
-			images: { create: newImages },
-		},
-		update: {
-			title,
-			content,
-			images: {
-				deleteMany: { id: { notIn: imageUpdates.map((i) => i.id) } },
-				updateMany: imageUpdates.map((updates) => ({
-					where: { id: updates.id },
-					data: {
-						...updates,
-						// If the image is new, we need to generate a new ID to bust the cache.
-						id: updates.objectKey ? cuid() : updates.id,
-					},
-				})),
-				create: newImages,
+	const updatedNote = await db.transaction(async (tx) => {
+		// Upsert the note
+		await tx
+			.insert(noteSchema)
+			.values({
+				id: noteId,
+				ownerId: userId,
+				title,
+				content,
+			})
+			.onConflictDoUpdate({
+				target: noteSchema.id,
+				set: {
+					title,
+					content,
+				},
+			})
+
+		// Handle image updates
+		if (imageUpdates.length > 0 || newImages.length > 0) {
+			// Delete images that are not in the updates
+			if (imageUpdates.length > 0) {
+				await tx
+					.delete(noteImageSchema)
+					.where(
+						and(
+							eq(noteImageSchema.noteId, noteId),
+							sql`id NOT IN (${imageUpdates.map(i => i.id)})`
+						)
+					)
+			}
+
+			// Update existing images
+			for (const update of imageUpdates) {
+				await tx
+					.update(noteImageSchema)
+					.set({
+						altText: update.altText,
+						objectKey: update.objectKey,
+						id: update.objectKey ? cuid() : update.id,
+					})
+					.where(eq(noteImageSchema.id, update.id))
+			}
+
+			// Create new images
+			if (newImages.length > 0) {
+				await tx
+					.insert(noteImageSchema)
+					.values(
+						newImages.map(image => ({
+							...image,
+							noteId,
+							id: cuid(),
+						}))
+				)
+			}
+		}
+
+		// Return the updated note with owner info
+		return await tx.query.note.findFirst({
+			where: eq(noteSchema.id, noteId),
+			columns: { id: true },
+			with: {
+				owner: {
+					columns: { username: true },
+				},
 			},
-		},
+		})
 	})
+
+	if (!updatedNote) {
+		throw new Error('Failed to create or update note')
+	}
 
 	return redirect(
 		`/users/${updatedNote.owner.username}/notes/${updatedNote.id}`,

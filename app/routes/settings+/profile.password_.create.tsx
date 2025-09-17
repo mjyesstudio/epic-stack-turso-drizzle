@@ -11,11 +11,13 @@ import {
 	getPasswordHash,
 	requireUserId,
 } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { useIsPending } from '#app/utils/misc.tsx'
 import { PasswordAndConfirmPasswordSchema } from '#app/utils/user-validation.ts'
 import { type Route } from './+types/profile.password_.create.ts'
 import { type BreadcrumbHandle } from './profile.tsx'
+import { eq } from 'drizzle-orm'
+import { password as passwordSchema, user as userSchema} from '#drizzle/schema'
 
 export const handle: BreadcrumbHandle & SEOHandle = {
 	breadcrumb: <Icon name="dots-horizontal">Password</Icon>,
@@ -25,9 +27,9 @@ export const handle: BreadcrumbHandle & SEOHandle = {
 const CreatePasswordForm = PasswordAndConfirmPasswordSchema
 
 async function requireNoPassword(userId: string) {
-	const password = await prisma.password.findUnique({
-		select: { userId: true },
-		where: { userId },
+	const password = await db.query.password.findFirst({
+		columns: { userId: true },
+		where: eq(passwordSchema?.userId, userId)
 	})
 	if (password) {
 		throw redirect('/settings/profile/password')
@@ -70,17 +72,9 @@ export async function action({ request }: Route.ActionArgs) {
 
 	const { password } = submission.value
 
-	await prisma.user.update({
-		select: { username: true },
-		where: { id: userId },
-		data: {
-			password: {
-				create: {
-					hash: await getPasswordHash(password),
-				},
-			},
-		},
-	})
+	await db.update(passwordSchema).set({
+		hash: await getPasswordHash(password),
+	}).where(eq(passwordSchema.userId, userId))
 
 	return redirect(`/settings/profile`, { status: 302 })
 }

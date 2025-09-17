@@ -1,4 +1,4 @@
-import { invariantResponse } from '@epic-web/invariant'
+import { invariant, invariantResponse } from '@epic-web/invariant'
 import { Img } from 'openimg/react'
 import {
 	type LoaderFunctionArgs,
@@ -10,28 +10,36 @@ import { GeneralErrorBoundary } from '#app/components/error-boundary.tsx'
 import { Spacer } from '#app/components/spacer.tsx'
 import { Button } from '#app/components/ui/button.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { getUserImgSrc } from '#app/utils/misc.tsx'
 import { useOptionalUser } from '#app/utils/user.ts'
 import { type Route } from './+types/$username.ts'
+import { eq } from 'drizzle-orm'
+import { user as userSchema } from '#drizzle/schema/user.ts'
 
 export async function loader({ params }: LoaderFunctionArgs) {
-	const user = await prisma.user.findFirst({
-		select: {
+	invariant(params.username, 'username is required')
+	const user = await db.query.user.findFirst({
+		columns: {
 			id: true,
 			name: true,
 			username: true,
 			createdAt: true,
-			image: { select: { id: true, objectKey: true } },
 		},
-		where: {
-			username: params.username,
+		with: {
+			image: {
+				columns: {
+					id: true,
+					objectKey: true
+				}
+			}
 		},
+		where: eq(userSchema.username, params.username)
 	})
 
 	invariantResponse(user, 'User not found', { status: 404 })
 
-	return { user, userJoinedDisplay: user.createdAt.toLocaleDateString() }
+	return { user, userJoinedDisplay: user.createdAt!.toLocaleDateString() }
 }
 
 export default function ProfileRoute() {

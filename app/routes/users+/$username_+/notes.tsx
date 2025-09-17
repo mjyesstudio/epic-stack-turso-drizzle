@@ -3,21 +3,30 @@ import { Img } from 'openimg/react'
 import { Link, NavLink, Outlet } from 'react-router'
 import { GeneralErrorBoundary } from '#app/components/error-boundary.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { cn, getUserImgSrc } from '#app/utils/misc.tsx'
 import { useOptionalUser } from '#app/utils/user.ts'
 import { type Route } from './+types/notes.ts'
+import { eq } from 'drizzle-orm'
+import { user as userSchema } from '#drizzle/schema'
 
 export async function loader({ params }: Route.LoaderArgs) {
-	const owner = await prisma.user.findFirst({
-		select: {
+	const owner = await db.query.user.findFirst({
+		columns: {
 			id: true,
 			name: true,
 			username: true,
-			image: { select: { objectKey: true } },
-			notes: { select: { id: true, title: true } },
 		},
-		where: { username: params.username },
+		with: {
+			image: {
+				columns: { objectKey: true },
+			},
+			notes: {
+				columns: { id: true, title: true },
+				orderBy: (notes, { desc }) => [desc(notes.updatedAt)],
+			}
+		},
+		where: eq(userSchema.username, params.username!),
 	})
 
 	invariantResponse(owner, 'Owner not found', { status: 404 })

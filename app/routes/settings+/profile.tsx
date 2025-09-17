@@ -5,10 +5,12 @@ import { z } from 'zod'
 import { Spacer } from '#app/components/spacer.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { cn } from '#app/utils/misc.tsx'
 import { useUser } from '#app/utils/user.ts'
 import { type Route } from './+types/profile.ts'
+import { user as userSchema } from '#drizzle/schema/user.ts'
+import { eq } from 'drizzle-orm'
 
 export const BreadcrumbHandle = z.object({ breadcrumb: z.any() })
 export type BreadcrumbHandle = z.infer<typeof BreadcrumbHandle>
@@ -20,9 +22,9 @@ export const handle: BreadcrumbHandle & SEOHandle = {
 
 export async function loader({ request }: Route.LoaderArgs) {
 	const userId = await requireUserId(request)
-	const user = await prisma.user.findUnique({
-		where: { id: userId },
-		select: { username: true },
+	const user = await db.query.user.findFirst({
+		where: eq(userSchema?.id, userId),
+		columns: { username: true },
 	})
 	invariantResponse(user, 'User not found', { status: 404 })
 	return {}

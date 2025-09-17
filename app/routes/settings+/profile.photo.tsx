@@ -11,7 +11,7 @@ import { Button } from '#app/components/ui/button.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
 import { StatusButton } from '#app/components/ui/status-button.tsx'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import {
 	getUserImgSrc,
 	useDoubleCheck,
@@ -20,6 +20,8 @@ import {
 import { uploadProfileImage } from '#app/utils/storage.server.ts'
 import { type Route } from './+types/profile.photo.ts'
 import { type BreadcrumbHandle } from './profile.tsx'
+import { eq } from 'drizzle-orm'
+import { userImage, user as userSchema } from '#drizzle/schema/user.ts'
 
 export const handle: BreadcrumbHandle & SEOHandle = {
 	breadcrumb: <Icon name="avatar">Photo</Icon>,
@@ -50,14 +52,18 @@ const PhotoFormSchema = z.discriminatedUnion('intent', [
 
 export async function loader({ request }: Route.LoaderArgs) {
 	const userId = await requireUserId(request)
-	const user = await prisma.user.findUnique({
-		where: { id: userId },
-		select: {
+	const user = await db.query.user.findFirst({
+		where: eq(userSchema.id, userId),
+		columns: {
 			id: true,
 			name: true,
 			username: true,
-			image: { select: { objectKey: true } },
 		},
+		with: {
+			image:{
+				columns: { objectKey: true } 
+			}
+		}
 	})
 	invariantResponse(user, 'User not found', { status: 404 })
 	return { user }
@@ -91,16 +97,13 @@ export async function action({ request }: Route.ActionArgs) {
 	const { image, intent } = submission.value
 
 	if (intent === 'delete') {
-		await prisma.userImage.deleteMany({ where: { userId } })
+		await db.delete(userImage).where(eq(userImage.userId, userId))
 		return redirect('/settings/profile')
 	}
 
-	await prisma.$transaction(async ($prisma) => {
-		await $prisma.userImage.deleteMany({ where: { userId } })
-		await $prisma.user.update({
-			where: { id: userId },
-			data: { image: { create: image } },
-		})
+	await db.transaction(async (tx) => {
+		await tx.delete(userImage).where(eq(userImage.userId, userId))
+		await tx.update(userImage).set({...image}).where(eq(userImage.userId, userId))
 	})
 
 	return redirect('/settings/profile')

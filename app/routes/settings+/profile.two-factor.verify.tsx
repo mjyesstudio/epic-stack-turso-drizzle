@@ -9,13 +9,16 @@ import { Icon } from '#app/components/ui/icon.tsx'
 import { StatusButton } from '#app/components/ui/status-button.tsx'
 import { isCodeValid } from '#app/routes/_auth+/verify.server.ts'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { getDomainUrl, useIsPending } from '#app/utils/misc.tsx'
 import { redirectWithToast } from '#app/utils/toast.server.ts'
 import { getTOTPAuthUri } from '#app/utils/totp.server.ts'
 import { type Route } from './+types/profile.two-factor.verify.ts'
 import { type BreadcrumbHandle } from './profile.tsx'
 import { twoFAVerificationType } from './profile.two-factor.tsx'
+import { and, eq } from 'drizzle-orm'
+import { verification as verificationSchema, user as userSchema } from '#drizzle/schema'
+import { invariant } from '@epic-web/invariant'
 
 export const handle: BreadcrumbHandle & SEOHandle = {
 	breadcrumb: <Icon name="check">Verify</Icon>,
@@ -37,11 +40,12 @@ export const twoFAVerifyVerificationType = '2fa-verify'
 
 export async function loader({ request }: Route.LoaderArgs) {
 	const userId = await requireUserId(request)
-	const verification = await prisma.verification.findUnique({
-		where: {
-			target_type: { type: twoFAVerifyVerificationType, target: userId },
-		},
-		select: {
+	const verification = await db.query.verification.findFirst({
+		where: and(
+			eq(verificationSchema?.target, userId),
+			eq(verificationSchema?.type, twoFAVerifyVerificationType)
+		),
+		columns: {
 			id: true,
 			algorithm: true,
 			secret: true,
@@ -52,10 +56,12 @@ export async function loader({ request }: Route.LoaderArgs) {
 	if (!verification) {
 		return redirect('/settings/profile/two-factor')
 	}
-	const user = await prisma.user.findUniqueOrThrow({
-		where: { id: userId },
-		select: { email: true },
+	const user = await db.query.user.findFirst({
+		// where: { id: userId },
+		where: eq(userSchema?.id, userId),
+		columns: { email: true },
 	})
+	invariant(user, 'user is not found')
 	const issuer = new URL(getDomainUrl(request)).host
 	const otpUri = getTOTPAuthUri({
 		...verification,
@@ -100,18 +106,27 @@ export async function action({ request }: Route.ActionArgs) {
 
 	switch (submission.value.intent) {
 		case 'cancel': {
-			await prisma.verification.deleteMany({
-				where: { type: twoFAVerifyVerificationType, target: userId },
-			})
+			await db.delete(verificationSchema).where(
+				and(
+					eq(
+						verificationSchema.type, twoFAVerifyVerificationType
+					),
+					eq(verificationSchema.target, userId)
+				)
+			)
 			return redirect('/settings/profile/two-factor')
 		}
 		case 'verify': {
-			await prisma.verification.update({
-				where: {
-					target_type: { type: twoFAVerifyVerificationType, target: userId },
-				},
-				data: { type: twoFAVerificationType },
-			})
+			await db.update(verificationSchema).set({
+				type: twoFAVerificationType
+			}).where(
+and(
+					eq(
+						verificationSchema.type, twoFAVerifyVerificationType
+					),
+					eq(verificationSchema.target, userId)
+				)
+			)
 			return redirectWithToast('/settings/profile/two-factor', {
 				type: 'success',
 				title: 'Enabled',

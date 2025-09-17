@@ -3,11 +3,13 @@ import { redirect, Link, useFetcher } from 'react-router'
 import { Icon } from '#app/components/ui/icon.tsx'
 import { StatusButton } from '#app/components/ui/status-button.tsx'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { generateTOTP } from '#app/utils/totp.server.ts'
 import { type Route } from './+types/profile.two-factor.index.ts'
 import { twoFAVerificationType } from './profile.two-factor.tsx'
 import { twoFAVerifyVerificationType } from './profile.two-factor.verify.tsx'
+import { and, eq } from 'drizzle-orm'
+import { verification as verificationSchema} from '#drizzle/schema/verification.ts'
 
 export const handle: SEOHandle = {
 	getSitemapEntries: () => null,
@@ -15,9 +17,9 @@ export const handle: SEOHandle = {
 
 export async function loader({ request }: Route.LoaderArgs) {
 	const userId = await requireUserId(request)
-	const verification = await prisma.verification.findUnique({
-		where: { target_type: { type: twoFAVerificationType, target: userId } },
-		select: { id: true },
+	const verification = await db.query.verification.findFirst({
+		where: and(eq(verificationSchema.type, twoFAVerificationType), eq(verificationSchema.target, userId)),
+		columns: { id: true },
 	})
 	return { is2FAEnabled: Boolean(verification) }
 }
@@ -30,13 +32,14 @@ export async function action({ request }: Route.ActionArgs) {
 		type: twoFAVerifyVerificationType,
 		target: userId,
 	}
-	await prisma.verification.upsert({
-		where: {
-			target_type: { target: userId, type: twoFAVerifyVerificationType },
-		},
-		create: verificationData,
-		update: verificationData,
-	})
+
+	await db
+		.insert(verificationSchema)
+		.values(verificationData)
+		.onConflictDoUpdate({
+			target: [verificationSchema.type, verificationSchema.target],
+			set: verificationData,
+		})
 	return redirect('/settings/profile/two-factor/verify')
 }
 

@@ -84,6 +84,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 			id: true,
 			name: true,
 			email: true,
+			username: true,
 		},
 		with: {
 			roles: {
@@ -96,7 +97,11 @@ export async function loader({ request }: Route.LoaderArgs) {
 							description: true,
 						},
 						with: {
-							permissions: true
+							permissions: {
+								with: {
+									permission: true
+								}
+							}
 						}
 					}
 				}

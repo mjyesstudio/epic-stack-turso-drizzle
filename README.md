@@ -9,6 +9,9 @@
     on the experience of <a href="https://kentcdodds.com">Kent C. Dodds</a> and
     <a href="https://github.com/epicweb-dev/epic-stack/graphs/contributors">contributors</a>.
   </p>
+  <p>
+    <strong>This version includes:</strong> Turso database + Drizzle ORM integration
+  </p>
 </div>
 
 ```sh
@@ -20,6 +23,67 @@ npx epicli
 [The Epic Stack](https://www.epicweb.dev/epic-stack)
 
 <hr />
+
+## Getting Started
+
+1. Clone the repository
+2. Install dependencies:
+   ```sh
+   npm install
+   ```
+3. Set up environment variables:
+   ```sh
+   cp .env.example .env
+   ```
+   
+   Configure your Turso database:
+   ```sh
+   # Create a Turso account at https://turso.tech
+   # Install Turso CLI: curl -sSfL https://get.tur.so/install.sh | bash
+   
+   # Create a new database
+   turso db create your-app-name
+   
+   # Get your database URL and auth token
+   turso db show your-app-name --url
+   turso db tokens create your-app-name
+   
+   # Update .env with your Turso credentials:
+   DATABASE_URL="libsql://your-db-name.turso.io"
+   TURSO_AUTH_TOKEN="your-turso-auth-token"
+   ```
+4. Generate and apply database migrations:
+   ```sh
+   npm run db:generate
+   npm run db:migrate
+   ```
+5. Start the development server:
+   ```sh
+   npm run dev
+   ```
+
+## Database Setup
+
+This project uses **Turso** (SQLite-based database) with **Drizzle ORM**:
+
+- **Turso**: A distributed SQLite database built for production
+- **Drizzle**: A type-safe TypeScript ORM with excellent developer experience
+
+### Database Commands
+
+```sh
+# Generate migrations from schema changes
+npm run db:generate
+
+# Apply pending migrations
+npm run db:migrate
+
+# Push schema changes directly (dev only)
+npm run db:push
+
+# Open database studio
+npm run db:studio
+```
 
 ## Watch Kent's Introduction to The Epic Stack
 

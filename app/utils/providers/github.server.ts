@@ -114,6 +114,15 @@ export class GitHubProvider implements AuthProvider {
 					`https://api.github.com/user/${providerId}`,
 					{ headers: { Authorization: `token ${process.env.GITHUB_TOKEN}` } },
 				)
+				
+				if (!response.ok) {
+					// Handle 404 or other errors
+					return { 
+						success: false as const,
+						error: `GitHub API error: ${response.status} ${response.statusText}`
+					}
+				}
+				
 				const rawJson = await response.json()
 				const result = GitHubUserSchema.safeParse(rawJson)
 				if (!result.success) {

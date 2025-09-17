@@ -17,7 +17,7 @@ import { redirectWithToast } from '#app/utils/toast.server.ts'
 import { NameSchema, UsernameSchema } from '#app/utils/user-validation.ts'
 import { type Route } from './+types/profile.index.ts'
 import { twoFAVerificationType } from './profile.two-factor.tsx'
-import { and, eq, gt, not } from 'drizzle-orm'
+import { and, eq, gt, not, sql } from 'drizzle-orm'
 import { user as userSchema, password as passwordSchema, session, verification } from '#drizzle/schema'
 
 export const handle: SEOHandle = {
@@ -46,10 +46,15 @@ export async function loader({ request }: Route.LoaderArgs) {
 				}
 			},
 		},
-		extras: {
-			_count:  db.$count(session, and( gt(session.expirationDate, new Date()), eq(session.userId, userSchema.id))).as('_count'),
-		}
 	})
+
+	// Get session count separately
+	const sessionCount = (await db.select({ count: sql`count(*)` })
+		.from(session)
+		.where(and(
+			gt(session.expirationDate, new Date()),
+			eq(session.userId, userId)
+		)))[0]?.count as number ?? 1
 
 	const twoFactorVerification = await db.query.verification.findFirst({
 		columns: { id: true },
@@ -62,7 +67,10 @@ export async function loader({ request }: Route.LoaderArgs) {
 	})
 
 	return {
-		user,
+		user: {
+			...user,
+			_count: sessionCount
+		},
 		hasPassword: Boolean(password),
 		isTwoFactorEnabled: Boolean(twoFactorVerification),
 	}
